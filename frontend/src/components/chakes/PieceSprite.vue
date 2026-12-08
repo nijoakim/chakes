@@ -7,6 +7,11 @@ const props = defineProps<{
   name: string
   color: Color
   pending?: boolean
+  /**
+   * Hidden from assistive technology, for a sprite whose container already
+   * names the piece (e.g. a board square's aria-label).
+   */
+  decorative?: boolean
 }>()
 
 const src = computed(() => pieceImages[props.name]?.[props.color])
@@ -18,12 +23,14 @@ const src = computed(() => pieceImages[props.name]?.[props.color])
     :src="src"
     class="piece-img"
     :class="{ pending }"
-    :alt="name"
+    :alt="decorative ? '' : name"
+    :aria-hidden="decorative ? 'true' : undefined"
   >
   <span
     v-else
     class="piece-text"
     :class="{ pending }"
+    :aria-hidden="decorative ? 'true' : undefined"
   >{{ name }}</span>
 </template>
 
