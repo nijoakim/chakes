@@ -60,10 +60,8 @@ class GameStateMessage(BaseModel):
         return cls(
             board=game.serialize_board(),
             cooldowns=game.serialize_cooldowns(),
-            max_cooldowns=game.serialize_max_cooldowns()
-            if include_immutables
-            else None,
-            piece_names=game.serialize_piece_names() if include_immutables else None,
+            max_cooldowns=dict(game.max_cooldowns) if include_immutables else None,
+            piece_names=list(game.piece_names) if include_immutables else None,
             game_id=str(game.id),
             version=game.version,
             winner=winner,

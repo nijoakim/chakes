@@ -173,25 +173,6 @@ def test_checkmate_winner_arrives_on_legal_moves_push(
     assert entry["state"] == "ended"
 
 
-def test_rest_legal_moves_reports_version_after_move(
-    client, ws_connect, lobby_with_game
-):
-    # Moves go over the WebSocket only (the sender's seat must be known); the
-    # REST legal-moves read still reports the board version it answers for.
-    name, game_id = lobby_with_game
-    ws, _ = _join(ws_connect, name)
-
-    _ws_move(ws, game_id, (4, 1), (4, 3))
-    assert ws.receive_json()["ok"] is True
-    assert ws.receive_json()["version"] == 1  # board
-    assert "4,3" in ws.receive_json()["legal_moves"]  # legal-moves push
-
-    r = client.get(
-        f"/api/lobby/{name}/game/{game_id}/legal-moves", params={"r": 3, "c": 4}
-    )
-    assert r.json() == {"version": 1, "moves": [[4, 4]]}
-
-
 # ---------------------------------------------------------------------------
 # Background task, driven directly (deterministic: tasks are awaited)
 # ---------------------------------------------------------------------------

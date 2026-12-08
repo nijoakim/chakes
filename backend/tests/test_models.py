@@ -5,7 +5,7 @@ from chakes.backend.models import (
     GameDef,
     Lobby,
     GAME_TYPES,
-    _DEFAULT_PIECE_NAMES,
+    game_type_piece_names,
 )
 
 
@@ -55,53 +55,46 @@ def test_assign_color_anonymous_does_not_block_tokened_joiner():
 
 
 # ---------------------------------------------------------------------------
-# GameDef.get_piece_defs
+# Piece names and max cooldowns
 # ---------------------------------------------------------------------------
 
-
-def test_get_piece_defs_default_returns_standard_names():
-    gd = GameDef()
-    names = [pd.name for pd in gd.get_piece_defs()]
-    assert names == _DEFAULT_PIECE_NAMES
+ORTHODOX_NAMES = ["Pawn", "Rook", "Knight", "Bishop", "Queen", "King"]
 
 
-def test_get_piece_defs_explicit_piece_defs_honored():
-    gd = GameDef(piece_defs=["Pawn", "King"])
-    names = [pd.name for pd in gd.get_piece_defs()]
-    assert names == ["Pawn", "King"]
+def test_game_type_piece_names_orthodox_in_engine_order():
+    assert list(game_type_piece_names("orthodox")) == ORTHODOX_NAMES
 
 
-def test_get_piece_defs_cooldown_override_sets_value():
-    gd = GameDef(cooldowns={"Queen": 5})
-    defs = {pd.name: pd.value for pd in gd.get_piece_defs()}
-    assert defs["Queen"] == 5
+def test_game_type_piece_names_knighted_adds_compounds_in_engine_order():
+    assert list(game_type_piece_names("knighted")) == [
+        *ORTHODOX_NAMES,
+        "Archbishop",
+        "Chancellor",
+    ]
 
 
-def test_get_piece_defs_non_overridden_pieces_keep_default_value():
-    gd = GameDef(cooldowns={"Queen": 5})
-    defs = {pd.name: pd.value for pd in gd.get_piece_defs()}
-    assert defs["Pawn"] == 3  # engine default
+@pytest.mark.parametrize("game_type", list(GAME_TYPES.keys()))
+def test_active_game_piece_names_match_game_type_and_are_deterministic(game_type):
+    names = ActiveGame(GameDef(game_type=game_type)).piece_names
+    assert names == list(game_type_piece_names(game_type))
+    assert names == ActiveGame(GameDef(game_type=game_type)).piece_names
 
 
-def test_get_piece_defs_with_state_uses_board_pieces():
-    from chakes.engine.engine import Board
-
-    state = Board.knighted_chess()
-    gd = GameDef(game_type="knighted")
-    names = [pd.name for pd in gd.get_piece_defs(state=state)]
-    assert "Archbishop" in names
-    assert "Chancellor" in names
+def test_max_cooldowns_cover_every_piece_with_engine_defaults():
+    game = ActiveGame(GameDef())
+    assert list(game.max_cooldowns) == ORTHODOX_NAMES
+    assert game.max_cooldowns["Pawn"] == 3.0
 
 
-def test_get_piece_defs_with_state_differs_from_orthodox():
-    from chakes.engine.engine import Board
+def test_max_cooldowns_reflect_override():
+    game = ActiveGame(GameDef(cooldowns={"Queen": 5}))
+    assert game.max_cooldowns["Queen"] == 5.0
+    assert game.max_cooldowns["Pawn"] == 3.0
 
-    orthodox_state = Board.orthodox()
-    knighted_state = Board.knighted_chess()
-    gd = GameDef()
-    orthodox_names = [pd.name for pd in gd.get_piece_defs(state=orthodox_state)]
-    knighted_names = [pd.name for pd in gd.get_piece_defs(state=knighted_state)]
-    assert orthodox_names != knighted_names
+
+def test_setup_preview_and_game_board_serialize_identically(client):
+    preview = client.get("/api/setup-preview", params={"game_type": "orthodox"})
+    assert preview.json()["board"] == ActiveGame(GameDef()).serialize_board()
 
 
 # ---------------------------------------------------------------------------

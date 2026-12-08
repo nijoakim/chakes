@@ -1,3 +1,4 @@
+import logging
 from pathlib import Path
 
 from fastapi import FastAPI, HTTPException
@@ -5,6 +6,11 @@ from fastapi.staticfiles import StaticFiles
 from starlette.responses import FileResponse
 
 from chakes.backend.api import router
+from chakes.backend.server_identity import SERVER_NAME
+
+# A no-op if logging is already configured (e.g. by the test runner).
+logging.basicConfig(level=logging.INFO, format="%(levelname)s:%(name)s: %(message)s")
+logging.getLogger(__name__).info("Server name: %s", SERVER_NAME)
 
 app = FastAPI()
 app.include_router(router)

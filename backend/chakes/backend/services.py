@@ -1,3 +1,4 @@
+import logging
 import uuid
 from collections.abc import ValuesView
 from dataclasses import dataclass
@@ -10,11 +11,12 @@ from chakes.backend.models import (
     GameDef,
     Lobby,
     MoveRequest,
-    Pos,
     generate_lobby_name,
     validate_lobby_name,
 )
 from chakes.engine.engine import Player, Pos as EnginePos
+
+logger = logging.getLogger(__name__)
 
 
 class LobbyExistsError(Exception):
@@ -107,7 +109,7 @@ class LobbyService:
     def _add(self, name: str) -> Lobby:
         lobby = Lobby(name)
         self._lobbies[name] = lobby
-        print(f"Created lobby: {name}")
+        logger.info("Created lobby: %s", name)
         return lobby
 
     def _free_random_name(self) -> str:
@@ -121,9 +123,6 @@ class LobbyService:
             suffix += 1
         return f"{base}-{suffix}"
 
-    def list(self) -> list[str]:
-        return list(self._lobbies.keys())
-
     def values(self) -> ValuesView[Lobby]:
         return self._lobbies.values()
 
@@ -131,7 +130,8 @@ class LobbyService:
         return self._lobbies.get(name)
 
     def remove(self, name: str) -> None:
-        self._lobbies.pop(name, None)
+        if self._lobbies.pop(name, None) is not None:
+            logger.info("Destroyed lobby: %s", name)
 
 
 class ChakesService:
@@ -153,11 +153,6 @@ class ChakesService:
         if lobby is None or not lobby.game or lobby.game.id != game_id:
             raise ValueError("Game not found")
         return lobby.game
-
-    def get_legal_moves(
-        self, lobby_name: str, game_id: uuid.UUID, pos: Pos
-    ) -> list[list[int]]:
-        return self.get_game(lobby_name, game_id).get_legal_moves(pos)
 
     def move(
         self, lobby_name: str, game_id: uuid.UUID, move: MoveRequest, *, color: str

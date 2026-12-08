@@ -12,33 +12,27 @@ def test_happy_path_move_reflects_on_board(client, seated, ws_move):
     white, _ = seated(name)
     game_id = client.post(f"/api/lobby/{name}/game").json()["game_id"]
 
-    # Fetch legal moves for the e-pawn (r=1, c=4 → Pos(x=4, y=1))
-    r = client.get(
-        f"/api/lobby/{name}/game/{game_id}/legal-moves",
-        params={"r": 1, "c": 4},
-    )
-    assert r.status_code == 200
-    moves = r.json()["moves"]
-    assert len(moves) > 0
+    def legal_moves(x: int, y: int) -> list[list[int]]:
+        white.send_json(
+            {"type": "legal_moves", "game_id": game_id, "pos": {"x": x, "y": y}}
+        )
+        while True:  # skip broadcasts until the per-square reply arrives
+            msg = white.receive_json()
+            if msg.get("type") == "legal_moves":
+                moves: list[list[int]] = msg["moves"]
+                return moves
 
+    # Fetch legal moves for the e-pawn (x=4, y=1)
+    moves = legal_moves(4, 1)
+    assert len(moves) > 0
     dst_x, dst_y = moves[0]
 
     # Apply the move
     assert ws_move(white, game_id, (4, 1), (dst_x, dst_y))["ok"] is True
 
-    # Source square is now empty — legal-moves returns []
-    r = client.get(
-        f"/api/lobby/{name}/game/{game_id}/legal-moves",
-        params={"r": 1, "c": 4},
-    )
-    assert r.json()["moves"] == []
-
-    # Destination square is occupied — legal-moves returns non-empty
-    r = client.get(
-        f"/api/lobby/{name}/game/{game_id}/legal-moves",
-        params={"r": dst_y, "c": dst_x},
-    )
-    assert len(r.json()["moves"]) > 0
+    # Source square is now empty; destination square is occupied
+    assert legal_moves(4, 1) == []
+    assert len(legal_moves(dst_x, dst_y)) > 0
 
 
 # ---------------------------------------------------------------------------

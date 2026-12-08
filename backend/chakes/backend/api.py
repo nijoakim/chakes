@@ -2,7 +2,6 @@ import asyncio
 import contextlib
 import json
 import logging
-import uuid
 from collections.abc import Coroutine
 from copy import deepcopy
 from typing import Any
@@ -19,8 +18,6 @@ from chakes.backend.models import (
     ActiveGame,
     GameDef,
     MoveRequest,
-    Pos,
-    _DEFAULT_PIECE_NAMES,
     GAME_TYPES,
     INCOMING_ADAPTER,
     IncomingMessage,
@@ -28,11 +25,14 @@ from chakes.backend.models import (
     MoveMessage,
     LegalMovesMessage,
     compute_snapshot,
+    game_type_piece_names,
+    new_board,
+    serialize_board,
     serialize_legal_moves,
     summarize,
     validate_lobby_name,
 )
-from chakes.engine.engine import Pos as EnginePos, piece_defs as engine_piece_defs
+from chakes.engine.engine import piece_defs as engine_piece_defs
 from chakes.backend.server_identity import SERVER_NAME
 from chakes.backend.services import (
     ChakesService,
@@ -51,8 +51,6 @@ connections = ConnectionManager()
 chakes = ChakesService(lobbies)
 
 logger = logging.getLogger(__name__)
-
-print(f"Server name: {SERVER_NAME}")
 
 # Strong references to in-flight background tasks: the event loop only keeps
 # weak ones, so an unreferenced task can be garbage-collected mid-flight.
@@ -149,40 +147,19 @@ def game_types_list() -> dict[str, Any]:
     return game_types_payload(GAME_TYPES)
 
 
+def _known_game_type(game_type: str | None) -> str:
+    """The requested game type for read-only catalogue endpoints, orthodox if absent or unknown."""
+    return game_type if game_type in GAME_TYPES else "orthodox"
+
+
 @router.get("/piece-defs")
 def piece_defs_list(game_type: str | None = None) -> dict[str, Any]:
-    if game_type and game_type in GAME_TYPES:
-        factory = GAME_TYPES[game_type][1]
-        state = factory()
-        seen: set[str] = set()
-        names: list[str] = []
-        for piece in state.all_pieces():
-            if piece.name not in seen:
-                seen.add(piece.name)
-                names.append(piece.name)
-    else:
-        names = _DEFAULT_PIECE_NAMES
+    names = game_type_piece_names(_known_game_type(game_type))
     return {
         "pieces": [
             {"name": n, "default_cooldown": engine_piece_defs[n][0]} for n in names
         ]
     }
-
-
-@router.get("/initial-board")
-def initial_board(game_type: str | None = None) -> dict[str, Any]:
-    factory = GAME_TYPES.get(game_type or "orthodox", GAME_TYPES["orthodox"])[1]
-    state = factory()
-    board = [
-        [
-            {"name": p.name, "owner": "white" if p.owner.name == "WHITE" else "black"}
-            if (p := state.piece_at(EnginePos(c, r)))
-            else None
-            for c in range(state.size_x)
-        ]
-        for r in range(state.size_y)
-    ]
-    return {"board": board, "size_x": state.size_x, "size_y": state.size_y}
 
 
 @router.get("/lobby")
@@ -229,15 +206,6 @@ async def game_create(name: str, game_def: GameDef | None = None) -> dict[str, s
         raise _lobby_not_found(name) from e
     await connections.broadcast(name, GameStateMessage.from_active_game(game))
     return {"game_id": str(game.id)}
-
-
-@router.get("/lobby/{name}/game/{game_id}/legal-moves")
-def game_legal_moves(name: str, game_id: uuid.UUID, r: int, c: int) -> dict[str, Any]:
-    try:
-        game = chakes.get_game(name, game_id)
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail="Game not found.") from e
-    return {"version": game.version, "moves": game.get_legal_moves(Pos(x=c, y=r))}
 
 
 # Moves are only accepted over the lobby WebSocket, where the sender's seat
@@ -390,23 +358,15 @@ async def lobby_ws(name: str, ws: WebSocket, token: str | None = None) -> None:
         connections.disconnect(ws, name)
         if connections.connection_count(name) == 0:
             lobbies.remove(name)
-            logger.info("Destroyed lobby: %s", name)
 
 
 # --- Game-setup catalogue (read-only) ---
 
 
-def _game_type_piece_names(game_type: str | None) -> list[str]:
-    if game_type and game_type in GAME_TYPES:
-        state = GAME_TYPES[game_type][1]()
-        return sorted({piece.name for piece in state.all_pieces()})
-    return list(_DEFAULT_PIECE_NAMES)
-
-
 @router.get("/piece-guide")
 def piece_guide_list(game_type: str | None = None) -> dict[str, Any]:
     """Movement diagrams and rule notes for each piece of a game type."""
-    return piece_guide(_game_type_piece_names(game_type))
+    return piece_guide(list(game_type_piece_names(_known_game_type(game_type))))
 
 
 @router.get("/setup-preview")
@@ -414,16 +374,9 @@ def setup_preview(
     game_type: str | None = None, upside_down: bool = False
 ) -> dict[str, Any]:
     """Starting position as the game will be created, including the upside-down option."""
-    state = GAME_TYPES.get(game_type or "orthodox", GAME_TYPES["orthodox"])[1]()
-    if upside_down:
-        state.upside_down()
-    board = [
-        [
-            {"name": p.name, "owner": "white" if p.owner.name == "WHITE" else "black"}
-            if (p := state.piece_at(EnginePos(c, r)))
-            else None
-            for c in range(state.size_x)
-        ]
-        for r in range(state.size_y)
-    ]
-    return {"board": board, "size_x": state.size_x, "size_y": state.size_y}
+    state = new_board(_known_game_type(game_type), upside_down)
+    return {
+        "board": serialize_board(state),
+        "size_x": state.size_x,
+        "size_y": state.size_y,
+    }

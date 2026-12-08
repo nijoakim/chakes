@@ -4,6 +4,7 @@ import random
 import uuid
 from collections.abc import Callable
 from datetime import datetime
+from functools import cache
 from typing import TYPE_CHECKING, Annotated, Literal
 
 if TYPE_CHECKING:
@@ -155,22 +156,6 @@ IncomingMessage = Annotated[
 INCOMING_ADAPTER: TypeAdapter[IncomingMessage] = TypeAdapter(IncomingMessage)
 
 
-class PieceDef(BaseModel):
-    name: str
-    value: int
-    moveset: str
-
-
-class Piece(BaseModel):
-    name: str
-    owner: str  # "white" or "black"
-    pos: Pos
-    cooldown: float
-
-
-_DEFAULT_PIECE_NAMES = ["Pawn", "Rook", "Knight", "Bishop", "Queen", "King"]
-
-
 class GameDef(BaseModel):
     piece_defs: list[str] | None = (
         None  # piece names to include; None = orthodox default
@@ -179,33 +164,54 @@ class GameDef(BaseModel):
     game_type: str = "orthodox"
     upside_down: bool = False
 
-    def get_piece_defs(self, state: "GameState | None" = None) -> list[PieceDef]:
-        if state is not None:
-            seen: set[str] = set()
-            names: list[str] = []
-            for piece in state.all_pieces():
-                if piece.name not in seen:
-                    seen.add(piece.name)
-                    names.append(piece.name)
-        else:
-            names = self.piece_defs if self.piece_defs else _DEFAULT_PIECE_NAMES
-        cooldowns = self.cooldowns or {}
-        return [
-            PieceDef(
-                name=n,
-                value=int(cooldowns.get(n, engine_piece_defs[n][0])),
-                moveset=engine_piece_defs[n][1],
-            )
-            for n in names
+
+# --- Boards and piece names ---
+
+
+def owner_name(player: Player) -> str:
+    return "white" if player == Player.WHITE else "black"
+
+
+def serialize_board(state: GameState) -> list[list[dict[str, str] | None]]:
+    """Rows (y) of squares (x): {"name", "owner"} for a piece, None if empty."""
+    return [
+        [
+            {"name": p.name, "owner": owner_name(p.owner)}
+            if (p := state.piece_at(EnginePos(x, y)))
+            else None
+            for x in range(state.size_x)
         ]
+        for y in range(state.size_y)
+    ]
 
 
-class Game(BaseModel):
-    id: uuid.UUID
-    piece_defs: list[PieceDef]
-    pieces: list[Piece]
-    timestamp_start: datetime
-    timestamp_end: datetime | None = None
+def piece_names_on(state: GameState) -> list[str]:
+    """Distinct piece names on the board, in the engine's piece_defs order.
+
+    (Board.all_pieces() is a set, so its order is not stable; the engine's
+    table order is, and starts with the orthodox pieces.)
+    """
+    present = {piece.name for piece in state.all_pieces()}
+    return [name for name in engine_piece_defs if name in present] + sorted(
+        present - engine_piece_defs.keys()
+    )
+
+
+def new_board(game_type: str, upside_down: bool = False) -> GameState:
+    """Starting position of `game_type` (which must be a GAME_TYPES key)."""
+    state = GAME_TYPES[game_type][1]()
+    if upside_down:
+        state.upside_down()
+    return state
+
+
+@cache
+def game_type_piece_names(game_type: str) -> tuple[str, ...]:
+    """Distinct piece names of a game type's starting position (see piece_names_on).
+
+    Cached: the set of pieces does not depend on the (possibly random) setup.
+    """
+    return tuple(piece_names_on(new_board(game_type)))
 
 
 # --- Snapshot (pure functions of a Board, safe to run on a copy in a thread) ---
@@ -255,8 +261,10 @@ def compute_snapshot(
 class ActiveGame:
     def __init__(self, game_def: GameDef):
         self.id = uuid.uuid4()
-        factory = GAME_TYPES.get(game_def.game_type, GAME_TYPES["orthodox"])[1]
-        self.state = factory()
+        game_type = (
+            game_def.game_type if game_def.game_type in GAME_TYPES else "orthodox"
+        )
+        self.state = new_board(game_type, game_def.upside_down)
         self.game_def = game_def
         self.timestamp_start = datetime.now()
         self.timestamp_end: datetime | None = None
@@ -265,38 +273,25 @@ class ActiveGame:
         # tasks tell which board a legal-move result belongs to.
         self.version: int = 0
 
-        if game_def.upside_down:
-            self.state.upside_down()
-
         if game_def.cooldowns:
             for piece in self.state.all_pieces():
                 if piece.name in game_def.cooldowns:
                     piece.value = int(game_def.cooldowns[piece.name])
 
+        # Immutable per game: fixed at creation (promotions may later add or
+        # remove names on the board, but the game's piece set does not change).
+        self.piece_names: list[str] = piece_names_on(self.state)
+        overrides = game_def.cooldowns or {}
+        self.max_cooldowns: dict[str, float] = {
+            name: float(overrides.get(name, engine_piece_defs[name][0]))
+            for name in self.piece_names
+        }
+
     def _get_piece(self, pos: Pos) -> EnginePiece | None:
         return self.state.piece_at(EnginePos(pos.x, pos.y))
 
     def serialize_board(self) -> list[list[dict[str, str] | None]]:
-        return [
-            [
-                {
-                    "name": p.name,
-                    "owner": "white" if p.owner.name == "WHITE" else "black",
-                }
-                if (p := self._get_piece(Pos(x=c, y=r)))
-                else None
-                for c in range(self.state.size_x)
-            ]
-            for r in range(self.state.size_y)
-        ]
-
-    def serialize_piece_names(self) -> list[str]:
-        return [pd.name for pd in self.game_def.get_piece_defs(self.state)]
-
-    def serialize_max_cooldowns(self) -> dict[str, float]:
-        return {
-            pd.name: float(pd.value) for pd in self.game_def.get_piece_defs(self.state)
-        }
+        return serialize_board(self.state)
 
     def serialize_cooldowns(self) -> list[list[float]]:
         return [
@@ -331,29 +326,6 @@ class ActiveGame:
             return []
         engine_moves = piece.legal_moves()
         return [[p.x, p.y] for p in engine_moves]
-
-    def to_game(self) -> Game:
-        pieces = []
-        for r in range(self.state.size_y):
-            for c in range(self.state.size_x):
-                pos = Pos(x=c, y=r)
-                p = self._get_piece(pos)
-                if p:
-                    pieces.append(
-                        Piece(
-                            name=p.name,
-                            owner="white" if p.owner.name == "WHITE" else "black",
-                            pos=pos,
-                            cooldown=p.get_cooldown(),
-                        )
-                    )
-        return Game(
-            id=self.id,
-            piece_defs=self.game_def.get_piece_defs(),
-            pieces=pieces,
-            timestamp_start=self.timestamp_start,
-            timestamp_end=self.timestamp_end,
-        )
 
 
 class Lobby:
@@ -426,8 +398,9 @@ def summarize(
         gd = game.game_def
         game_type_id = gd.game_type
         game_type_label = GAME_TYPES.get(game_type_id, ("Unknown", None))[0]
-        cooldowns_map = game.serialize_max_cooldowns()
-        pieces = [PieceCooldown(name=n, cooldown=c) for n, c in cooldowns_map.items()]
+        pieces = [
+            PieceCooldown(name=n, cooldown=c) for n, c in game.max_cooldowns.items()
+        ]
         settings = GameSettingsSummary(
             game_type_id=game_type_id,
             game_type_label=game_type_label,

@@ -49,12 +49,12 @@ def test_lobby_service_remove_deletes_lobby():
 # ---------------------------------------------------------------------------
 
 
-def test_chakes_service_legal_moves_for_center_pawn_non_empty():
+def test_active_game_legal_moves_for_center_pawn_non_empty():
     lobbies = LobbyService()
     svc = ChakesService(lobbies)
     lobbies.create("test-lobby")
     game = svc.create_game("test-lobby", GameDef())
-    moves = svc.get_legal_moves("test-lobby", game.id, Pos(x=4, y=1))
+    moves = game.get_legal_moves(Pos(x=4, y=1))
     assert len(moves) > 0
 
 
@@ -65,7 +65,7 @@ def test_chakes_service_applying_legal_move_mutates_board():
     game = svc.create_game("test-lobby", GameDef())
 
     src = Pos(x=4, y=1)
-    [[dx, dy]] = svc.get_legal_moves("test-lobby", game.id, src)[:1]
+    [[dx, dy]] = game.get_legal_moves(src)[:1]
 
     from chakes.backend.models import MoveRequest
 
