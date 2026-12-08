@@ -1,7 +1,12 @@
 import logging
+import math
 from pathlib import Path
+from typing import Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.responses import FileResponse
 
@@ -14,6 +19,29 @@ logging.getLogger(__name__).info("Server name: %s", SERVER_NAME)
 
 app = FastAPI()
 app.include_router(router)
+
+
+def _json_safe(value: Any) -> Any:
+    """Replace non-finite floats (not representable in JSON) with their repr."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return repr(value)
+    if isinstance(value, dict):
+        return {k: _json_safe(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_json_safe(v) for v in value]
+    return value
+
+
+@app.exception_handler(RequestValidationError)
+async def _request_validation_error(
+    request: Request, exc: RequestValidationError
+) -> JSONResponse:
+    # Same body as FastAPI's default handler, but a rejected NaN / Infinity
+    # echoed back in the error would otherwise make the 422 itself a 500.
+    return JSONResponse(
+        status_code=422,
+        content={"detail": _json_safe(jsonable_encoder(exc.errors()))},
+    )
 
 
 def mount_frontend(app: FastAPI, static_dir: Path) -> None:

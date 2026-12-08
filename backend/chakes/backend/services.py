@@ -181,5 +181,9 @@ class ChakesService:
             )
         except ValueError:
             return None
+        if (
+            moved := game.state.piece_at(EnginePos(move.dst.x, move.dst.y))
+        ) is not None:
+            game.apply_cooldown_override(moved)  # e.g. after a promotion
         game.bump_version()
         return game

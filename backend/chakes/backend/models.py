@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import random
 import uuid
 from collections.abc import Callable
@@ -10,7 +11,7 @@ from typing import TYPE_CHECKING, Annotated, Literal
 if TYPE_CHECKING:
     from chakes.backend.services import ConnectionManager
 
-from pydantic import BaseModel, Field, TypeAdapter
+from pydantic import BaseModel, Field, TypeAdapter, field_validator, model_validator
 
 from chakes.engine.engine import (
     Board as GameState,
@@ -156,13 +157,48 @@ IncomingMessage = Annotated[
 INCOMING_ADAPTER: TypeAdapter[IncomingMessage] = TypeAdapter(IncomingMessage)
 
 
+# Upper bound for a configured cooldown, in seconds (one hour). Anything longer
+# would make a piece unusable for the rest of a game; it is almost certainly
+# a typo or abuse.
+MAX_COOLDOWN_SECONDS = 3600.0
+
+
 class GameDef(BaseModel):
-    piece_defs: list[str] | None = (
-        None  # piece names to include; None = orthodox default
-    )
-    cooldowns: dict[str, float] | None = None  # per-piece-type cooldown override
+    """Settings for a new game (body of POST /api/lobby/{name}/game).
+
+    Invalid settings fail validation (422 from the endpoint), never fall back.
+    """
+
+    # Per-piece-type cooldown override in seconds (fractions allowed), keyed by
+    # names of pieces in this game type; 0 <= value <= MAX_COOLDOWN_SECONDS.
+    cooldowns: dict[str, float] | None = None
     game_type: str = "orthodox"
     upside_down: bool = False
+
+    @field_validator("game_type")
+    @classmethod
+    def _known_game_type(cls, value: str) -> str:
+        if value not in GAME_TYPES:
+            raise ValueError(
+                f"Unknown game type {value!r}; expected one of {', '.join(GAME_TYPES)}."
+            )
+        return value
+
+    @model_validator(mode="after")
+    def _valid_cooldowns(self) -> GameDef:
+        pieces = game_type_piece_names(self.game_type)
+        for name, seconds in (self.cooldowns or {}).items():
+            if name not in pieces:
+                raise ValueError(
+                    f"Unknown piece {name!r} in cooldowns for game type "
+                    f"{self.game_type!r}; expected one of {', '.join(pieces)}."
+                )
+            if not (math.isfinite(seconds) and 0 <= seconds <= MAX_COOLDOWN_SECONDS):
+                raise ValueError(
+                    f"Cooldown for {name!r} must be between 0 and "
+                    f"{MAX_COOLDOWN_SECONDS:g} seconds, got {seconds!r}."
+                )
+        return self
 
 
 # --- Boards and piece names ---
@@ -267,10 +303,7 @@ def compute_snapshot(
 class ActiveGame:
     def __init__(self, game_def: GameDef):
         self.id = uuid.uuid4()
-        game_type = (
-            game_def.game_type if game_def.game_type in GAME_TYPES else "orthodox"
-        )
-        self.state = new_board(game_type, game_def.upside_down)
+        self.state = new_board(game_def.game_type, game_def.upside_down)
         self.game_def = game_def
         self.timestamp_start = datetime.now()
         self.timestamp_end: datetime | None = None
@@ -279,10 +312,8 @@ class ActiveGame:
         # tasks tell which board a legal-move result belongs to.
         self.version: int = 0
 
-        if game_def.cooldowns:
-            for piece in self.state.all_pieces():
-                if piece.name in game_def.cooldowns:
-                    piece.value = int(game_def.cooldowns[piece.name])
+        for piece in self.state.all_pieces():
+            self.apply_cooldown_override(piece)
 
         # Immutable per game: fixed at creation (promotions may later add or
         # remove names on the board, but the game's piece set does not change).
@@ -292,6 +323,18 @@ class ActiveGame:
             name: float(overrides.get(name, engine_piece_defs[name][0]))
             for name in self.piece_names
         }
+
+    def apply_cooldown_override(self, piece: EnginePiece) -> None:
+        """Give `piece` this game's configured cooldown for its type, if any.
+
+        Needed at creation and again after a promotion, where the engine
+        resets the promoted piece's cooldown to its piece_defs default.
+        """
+        seconds = (self.game_def.cooldowns or {}).get(piece.name)
+        if seconds is not None:
+            # Piece.value is annotated int, but the engine only uses it in float
+            # arithmetic (Piece.get_cooldown), so fractional seconds work.
+            piece.value = seconds  # type: ignore[assignment]  # ty: ignore[invalid-assignment]
 
     def _get_piece(self, pos: Pos) -> EnginePiece | None:
         return self.state.piece_at(EnginePos(pos.x, pos.y))
