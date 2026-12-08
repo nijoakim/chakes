@@ -240,7 +240,7 @@ export const useGameStore = defineStore('game', () => {
   ): Promise<void> {
     if (!currentLobby) return
     resetGameState()
-    await api.createGame(currentLobby, gameType, cooldownSettings, upsideDown)
+    await api.createGame(currentLobby, useSessionStore().token, { gameType, cooldowns: cooldownSettings, upsideDown })
   }
 
   function isOnCooldown(sq: Square): boolean {
