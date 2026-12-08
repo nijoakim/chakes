@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.staticfiles import StaticFiles
 from starlette.responses import FileResponse
 
@@ -9,19 +9,31 @@ from chakes.backend.api import router
 app = FastAPI()
 app.include_router(router)
 
-# Serve frontend static files (built by Vite) if the directory exists.
-_static_dir = Path(__file__).resolve().parent.parent.parent.parent / "static"
-if _static_dir.is_dir():
-    _index_html = _static_dir / "index.html"
 
-    # Serve static assets (js, css, images, etc.)
-    app.mount("/assets", StaticFiles(directory=_static_dir / "assets"), name="assets")
+def mount_frontend(app: FastAPI, static_dir: Path) -> None:
+    """Serve the built frontend (Vite output) from `static_dir` with an SPA fallback.
 
-    # SPA fallback: serve index.html for any non-API route
+    Only files inside `static_dir` are ever served: the request path is
+    resolved and rejected if it escapes the directory (`..` segments, possibly
+    percent-encoded, or symlinks pointing outside). Unknown `/api/...` paths
+    get a 404 rather than index.html.
+    """
+    root = static_dir.resolve()
+    index_html = root / "index.html"
+
+    app.mount("/assets", StaticFiles(directory=root / "assets"), name="assets")
+
     @app.get("/{path:path}")
     async def spa_fallback(path: str) -> FileResponse:
+        if path == "api" or path.startswith("api/"):
+            raise HTTPException(status_code=404, detail="Not Found")
         # Serve the actual file if it exists (e.g. favicon.ico)
-        file = _static_dir / path
-        if file.is_file():
+        file = (root / path).resolve()
+        if file.is_relative_to(root) and file.is_file():
             return FileResponse(file)
-        return FileResponse(_index_html)
+        return FileResponse(index_html)
+
+
+_static_dir = Path(__file__).resolve().parent.parent.parent.parent / "static"
+if _static_dir.is_dir():
+    mount_frontend(app, _static_dir)
