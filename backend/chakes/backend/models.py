@@ -218,8 +218,14 @@ def game_type_piece_names(game_type: str) -> tuple[str, ...]:
 
 
 def winner_name(winner: Player) -> str:
-    # NEUTRAL (draw) currently maps to "black"; see tests/test_known_issues.py.
-    return "white" if winner == Player.WHITE else "black"
+    """Wire value of a decided game: "white", "black", or "draw" (Player.NEUTRAL)."""
+    match winner:
+        case Player.WHITE:
+            return "white"
+        case Player.BLACK:
+            return "black"
+        case _:
+            return "draw"
 
 
 def serialize_legal_moves(
