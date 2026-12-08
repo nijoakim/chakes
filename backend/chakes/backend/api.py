@@ -38,6 +38,7 @@ from chakes.backend.services import (
     ChakesService,
     ConnectionManager,
     InvalidLobbyNameError,
+    JoinResult,
     LobbyExistsError,
     LobbyService,
     MoveRejectedError,
@@ -166,9 +167,7 @@ def piece_defs_list(game_type: str | None = None) -> dict[str, Any]:
 def lobby_list() -> dict[str, Any]:
     return {
         "server_name": SERVER_NAME,
-        "lobbies": [
-            summarize(lob, connections, SERVER_NAME) for lob in lobbies.values()
-        ],
+        "lobbies": [summarize(lob, SERVER_NAME) for lob in lobbies.values()],
     }
 
 
@@ -199,11 +198,19 @@ def lobby_get(name: str) -> dict[str, str | None]:
 
 
 @router.post("/lobby/{name}/game")
-async def game_create(name: str, game_def: GameDef | None = None) -> dict[str, str]:
-    try:
-        game = chakes.create_game(name, game_def or GameDef())
-    except KeyError as e:
-        raise _lobby_not_found(name) from e
+async def game_create(
+    name: str, token: str | None = None, game_def: GameDef | None = None
+) -> dict[str, str]:
+    """Start (or restart) the lobby's game. Only a seated player may do this:
+    `token` must hold the white or black seat."""
+    lobby = lobbies.get(name)
+    if lobby is None:
+        raise _lobby_not_found(name)
+    if not lobby.is_seated(token):
+        raise HTTPException(
+            status_code=403, detail="Only seated players can start a game."
+        )
+    game = chakes.create_game(name, game_def or GameDef())
     await connections.broadcast(name, GameStateMessage.from_active_game(game))
     return {"game_id": str(game.id)}
 
@@ -322,6 +329,7 @@ async def lobby_ws(name: str, ws: WebSocket, token: str | None = None) -> None:
     # Everything after registration runs under try/finally: whatever ends the
     # connection (disconnect, a failed send, a bug), it must be unregistered,
     # or the lobby would count it forever and never be cleaned up.
+    join: JoinResult | None = None
     try:
         join = chakes.player_join(name, token)
         await connections.send_to(ws, LobbyJoinedMessage(color=join.color))
@@ -356,8 +364,8 @@ async def lobby_ws(name: str, ws: WebSocket, token: str | None = None) -> None:
             await ws.close(code=1011)  # internal error; the client may reconnect
     finally:
         connections.disconnect(ws, name)
-        if connections.connection_count(name) == 0:
-            lobbies.remove(name)
+        if join is not None:
+            chakes.player_leave(join)
 
 
 # --- Game-setup catalogue (read-only) ---

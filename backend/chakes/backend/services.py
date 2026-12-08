@@ -64,6 +64,8 @@ _RANDOM_NAME_ATTEMPTS = 50
 
 @dataclass(frozen=True)
 class JoinResult:
+    lobby: Lobby
+    token: str | None
     color: str
     game: ActiveGame | None
 
@@ -168,8 +170,15 @@ class ChakesService:
     def player_join(self, lobby_name: str, token: str | None = None) -> JoinResult:
         # Joining over the WebSocket is what brings a directly-opened lobby into existence.
         lobby = self._lobbies.get_or_create(lobby_name)
-        color = lobby.assign_color(token)
-        return JoinResult(color=color, game=lobby.game)
+        color = lobby.connect(token)
+        return JoinResult(lobby=lobby, token=token, color=color, game=lobby.game)
+
+    def player_leave(self, join: JoinResult) -> None:
+        """Undo player_join for one connection; an emptied lobby is removed."""
+        lobby = join.lobby
+        lobby.disconnect(join.token)
+        if lobby.connection_count() == 0 and self._lobbies.get(lobby.name) is lobby:
+            self._lobbies.remove(lobby.name)
 
     def create_game(self, lobby_name: str, game_def: GameDef) -> ActiveGame:
         lobby = self._lobbies[lobby_name]  # KeyError if missing

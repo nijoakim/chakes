@@ -27,8 +27,8 @@ def test_assign_color_second_tokened_joiner_gets_black():
 
 def test_assign_color_third_tokened_joiner_becomes_spectator():
     lobby = Lobby("test")
-    lobby.assign_color("token-a")
-    lobby.assign_color("token-b")
+    lobby.connect("token-a")
+    lobby.connect("token-b")
     assert lobby.assign_color("token-c") == "spectator"
 
 
@@ -52,6 +52,52 @@ def test_assign_color_anonymous_does_not_block_tokened_joiner():
     lobby = Lobby("test")
     lobby.assign_color(None)  # anonymous join
     assert lobby.assign_color("token-a") == "white"
+
+
+def test_offline_seat_is_reassigned_when_no_game_in_progress():
+    lobby = Lobby("test")
+    lobby.connect("token-a")
+    lobby.connect("token-b")
+    lobby.disconnect("token-b")
+    assert lobby.connect("token-c") == "black"
+    assert lobby.color_of("token-b") == "spectator"
+
+
+def test_offline_seat_stays_reserved_during_a_game():
+    lobby = Lobby("test")
+    lobby.connect("token-a")
+    lobby.connect("token-b")
+    lobby.create_game(GameDef())
+    lobby.disconnect("token-b")
+    assert lobby.connect("token-c") == "spectator"
+    assert lobby.connect("token-b") == "black"  # the holder gets it back
+
+
+def test_offline_seat_is_reassigned_after_the_game_ended():
+    lobby = Lobby("test")
+    lobby.connect("token-a")
+    lobby.connect("token-b")
+    game = lobby.create_game(GameDef())
+    lobby.disconnect("token-a")
+    game.winner = "black"
+    assert lobby.connect("token-c") == "white"
+
+
+def test_online_seat_is_never_reassigned():
+    lobby = Lobby("test")
+    lobby.connect("token-a")
+    lobby.connect("token-b")
+    lobby.connect("token-b")  # two tabs
+    lobby.disconnect("token-b")  # one tab closed, still online
+    assert lobby.connect("token-c") == "spectator"
+
+
+def test_free_seat_is_preferred_over_an_offline_one():
+    lobby = Lobby("test")
+    lobby.connect("token-a")
+    lobby.disconnect("token-a")
+    assert lobby.connect("token-b") == "black"
+    assert lobby.color_of("token-a") == "white"
 
 
 # ---------------------------------------------------------------------------

@@ -10,7 +10,9 @@ def test_happy_path_move_reflects_on_board(client, seated, ws_move):
     # Create lobby, seat both players, start a game
     name = client.post("/api/lobby", params={"name": "e2e-lobby"}).json()["lobby"]
     white, _ = seated(name)
-    game_id = client.post(f"/api/lobby/{name}/game").json()["game_id"]
+    game_id = client.post(
+        f"/api/lobby/{name}/game", params={"token": "tok-white"}
+    ).json()["game_id"]
 
     def legal_moves(x: int, y: int) -> list[list[int]]:
         white.send_json(
@@ -43,7 +45,9 @@ def test_happy_path_move_reflects_on_board(client, seated, ws_move):
 def test_illegal_move_is_rejected(client, seated, ws_move):
     name = client.post("/api/lobby", params={"name": "illegal-lobby"}).json()["lobby"]
     white, _ = seated(name)
-    game_id = client.post(f"/api/lobby/{name}/game").json()["game_id"]
+    game_id = client.post(
+        f"/api/lobby/{name}/game", params={"token": "tok-white"}
+    ).json()["game_id"]
 
     result = ws_move(white, game_id, (4, 1), (4, 4))
     assert result["ok"] is False
@@ -84,13 +88,14 @@ def test_lobby_list_disconnect_destroys_empty_lobby(client):
     assert "ws-destroy-lobby" not in names
 
 
-def test_lobby_list_state_transitions_waiting_to_in_progress(client):
+def test_lobby_list_state_transitions_waiting_to_in_progress(client, ws_connect):
     client.post("/api/lobby", params={"name": "state-lobby"})
     r = client.get("/api/lobby")
     entry = next(e for e in r.json()["lobbies"] if e["name"] == "state-lobby")
     assert entry["state"] == "waiting"
 
-    client.post("/api/lobby/state-lobby/game")
+    ws_connect("state-lobby", token="tok-white")
+    client.post("/api/lobby/state-lobby/game", params={"token": "tok-white"})
     r = client.get("/api/lobby")
     entry = next(e for e in r.json()["lobbies"] if e["name"] == "state-lobby")
     assert entry["state"] == "in_progress"
@@ -99,7 +104,9 @@ def test_lobby_list_state_transitions_waiting_to_in_progress(client):
 def test_lobby_list_state_ended_after_checkmate(client, seated, ws_move):
     name = client.post("/api/lobby", params={"name": "mate-lobby"}).json()["lobby"]
     white, black = seated(name)
-    game_id = client.post(f"/api/lobby/{name}/game").json()["game_id"]
+    game_id = client.post(
+        f"/api/lobby/{name}/game", params={"token": "tok-white"}
+    ).json()["game_id"]
 
     # Fool's mate: f2→f3, e7→e5, g2→g4, d8→h4#
     for ws, src, dst in [

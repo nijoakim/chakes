@@ -16,7 +16,8 @@ E7, E5 = (4, 6), (4, 4)
 
 
 def _start_game(client: Any, name: str) -> str:
-    game_id: str = client.post(f"/api/lobby/{name}/game").json()["game_id"]
+    r = client.post(f"/api/lobby/{name}/game", params={"token": "tok-white"})
+    game_id: str = r.json()["game_id"]
     return game_id
 
 

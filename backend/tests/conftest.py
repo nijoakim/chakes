@@ -26,7 +26,10 @@ def client():
 def lobby_with_game(client):
     r = client.post("/api/lobby", params={"name": "test-lobby"})
     name = r.json()["lobby"]
-    r = client.post(f"/api/lobby/{name}/game")
+    # Only a seated player may start a game; reserve white for "tok-white"
+    # (the token the white player of the `seated` fixture uses).
+    api.lobbies[name].assign_color("tok-white")
+    r = client.post(f"/api/lobby/{name}/game", params={"token": "tok-white"})
     game_id = r.json()["game_id"]
     return name, game_id
 

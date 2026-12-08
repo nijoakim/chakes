@@ -274,42 +274,29 @@ def test_compute_snapshot_reads_only_given_board():
 # ---------------------------------------------------------------------------
 
 
-class _FakeWS:
-    pass
-
-
-def _connections_with(lobby_name: str, count: int) -> ConnectionManager:
-    mgr = ConnectionManager()
-    if count > 0:
-        mgr._connections[lobby_name] = cast(
-            list[WebSocket], [_FakeWS() for _ in range(count)]
-        )
-    return mgr
-
-
 def test_summarize_waiting_state_when_no_game():
     lobby = Lobby("test")
-    result = summarize(lobby, ConnectionManager(), "srv")
+    result = summarize(lobby, "srv")
     assert result.state == "waiting"
 
 
 def test_summarize_waiting_state_has_null_settings():
     lobby = Lobby("test")
-    result = summarize(lobby, ConnectionManager(), "srv")
+    result = summarize(lobby, "srv")
     assert result.settings is None
 
 
 def test_summarize_in_progress_state_when_game_started_and_no_winner():
     lobby = Lobby("test")
     lobby.create_game(GameDef())
-    result = summarize(lobby, ConnectionManager(), "srv")
+    result = summarize(lobby, "srv")
     assert result.state == "in_progress"
 
 
 def test_summarize_in_progress_state_includes_settings():
     lobby = Lobby("test")
     lobby.create_game(GameDef())
-    result = summarize(lobby, ConnectionManager(), "srv")
+    result = summarize(lobby, "srv")
     assert result.settings is not None
 
 
@@ -317,61 +304,70 @@ def test_summarize_ended_state_when_winner_set():
     lobby = Lobby("test")
     game = lobby.create_game(GameDef())
     game.winner = "white"
-    result = summarize(lobby, ConnectionManager(), "srv")
+    result = summarize(lobby, "srv")
     assert result.state == "ended"
 
 
 def test_summarize_zero_players_when_no_tokens_assigned():
     lobby = Lobby("test")
-    result = summarize(lobby, ConnectionManager(), "srv")
+    result = summarize(lobby, "srv")
     assert result.players == 0
 
 
-def test_summarize_one_player_when_one_color_slot_filled():
+def test_summarize_one_player_when_one_seat_holder_connected():
     lobby = Lobby("test")
-    lobby.assign_color("tok-a")
-    result = summarize(lobby, ConnectionManager(), "srv")
+    lobby.connect("tok-a")
+    result = summarize(lobby, "srv")
     assert result.players == 1
 
 
-def test_summarize_two_players_when_both_color_slots_filled():
+def test_summarize_two_players_when_both_seat_holders_connected():
     lobby = Lobby("test")
-    lobby.assign_color("tok-a")
-    lobby.assign_color("tok-b")
-    result = summarize(lobby, ConnectionManager(), "srv")
+    lobby.connect("tok-a")
+    lobby.connect("tok-b")
+    result = summarize(lobby, "srv")
     assert result.players == 2
 
 
-def test_summarize_spectators_equals_connections_minus_players():
+def test_summarize_disconnected_seat_holder_is_not_counted():
+    lobby = Lobby("test")
+    lobby.connect("tok-a")
+    lobby.connect("tok-b")
+    lobby.disconnect("tok-b")
+    result = summarize(lobby, "srv")
+    assert (result.players, result.spectators) == (1, 0)
+
+
+def test_summarize_seat_without_connection_is_not_a_player():
     lobby = Lobby("test")
     lobby.assign_color("tok-a")
-    lobby.assign_color("tok-b")
-    mgr = _connections_with("test", 5)
-    result = summarize(lobby, mgr, "srv")
-    assert result.spectators == 3
+    assert summarize(lobby, "srv").players == 0
 
 
-def test_summarize_spectators_non_negative_when_connections_below_player_count():
+def test_summarize_extra_connections_of_seated_players_are_not_spectators():
     lobby = Lobby("test")
-    lobby.assign_color("tok-a")
-    lobby.assign_color("tok-b")
-    mgr = _connections_with("test", 1)
-    result = summarize(lobby, mgr, "srv")
-    assert result.spectators == 0
+    lobby.connect("tok-a")
+    lobby.connect("tok-a")  # second tab
+    lobby.connect("tok-b")
+    result = summarize(lobby, "srv")
+    assert (result.players, result.spectators) == (2, 0)
 
 
-def test_summarize_anonymous_connections_count_as_spectators():
+def test_summarize_unseated_and_anonymous_connections_are_spectators():
     lobby = Lobby("test")
-    lobby.assign_color("tok-a")  # 1 player
-    mgr = _connections_with("test", 2)  # 2 connections: 1 player + 1 anon
-    result = summarize(lobby, mgr, "srv")
-    assert result.spectators == 1
+    lobby.connect("tok-a")
+    lobby.connect("tok-b")
+    lobby.connect("tok-c")  # no seat left
+    lobby.connect(None)
+    lobby.connect(None)
+    result = summarize(lobby, "srv")
+    assert (result.players, result.spectators) == (2, 3)
 
 
 def test_summarize_settings_game_type_id_matches_game_def():
     lobby = Lobby("test")
     lobby.create_game(GameDef(game_type="orthodox"))
-    result = summarize(lobby, ConnectionManager(), "srv")
+    result = summarize(lobby, "srv")
     assert result.settings is not None
     assert result.settings.game_type_id == "orthodox"
 
@@ -379,7 +375,7 @@ def test_summarize_settings_game_type_id_matches_game_def():
 def test_summarize_settings_game_type_label_matches_game_types_table():
     lobby = Lobby("test")
     lobby.create_game(GameDef(game_type="orthodox"))
-    result = summarize(lobby, ConnectionManager(), "srv")
+    result = summarize(lobby, "srv")
     assert result.settings is not None
     assert result.settings.game_type_label == "Orthodox"
 
@@ -387,7 +383,7 @@ def test_summarize_settings_game_type_label_matches_game_types_table():
 def test_summarize_settings_pieces_include_orthodox_defaults():
     lobby = Lobby("test")
     lobby.create_game(GameDef(game_type="orthodox"))
-    result = summarize(lobby, ConnectionManager(), "srv")
+    result = summarize(lobby, "srv")
     assert result.settings is not None
     names = [p.name for p in result.settings.pieces]
     assert "Pawn" in names
@@ -397,7 +393,7 @@ def test_summarize_settings_pieces_include_orthodox_defaults():
 def test_summarize_settings_cooldown_override_reflected():
     lobby = Lobby("test")
     lobby.create_game(GameDef(cooldowns={"Queen": 7}))
-    result = summarize(lobby, ConnectionManager(), "srv")
+    result = summarize(lobby, "srv")
     assert result.settings is not None
     queen = next(p for p in result.settings.pieces if p.name == "Queen")
     assert queen.cooldown == 7.0
@@ -406,7 +402,7 @@ def test_summarize_settings_cooldown_override_reflected():
 def test_summarize_settings_pieces_reflect_game_type_specific_set():
     lobby = Lobby("test")
     lobby.create_game(GameDef(game_type="knighted"))
-    result = summarize(lobby, ConnectionManager(), "srv")
+    result = summarize(lobby, "srv")
     assert result.settings is not None
     names = [p.name for p in result.settings.pieces]
     assert "Archbishop" in names
@@ -416,12 +412,12 @@ def test_summarize_settings_pieces_reflect_game_type_specific_set():
 def test_summarize_settings_upside_down_flag_present():
     lobby = Lobby("test")
     lobby.create_game(GameDef(upside_down=True))
-    result = summarize(lobby, ConnectionManager(), "srv")
+    result = summarize(lobby, "srv")
     assert result.settings is not None
     assert result.settings.upside_down is True
 
 
 def test_summarize_server_name_attached_to_each_summary():
     lobby = Lobby("test")
-    result = summarize(lobby, ConnectionManager(), "my-server")
+    result = summarize(lobby, "my-server")
     assert result.server_name == "my-server"

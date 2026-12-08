@@ -22,7 +22,6 @@ from chakes.backend.models import (
 )
 from chakes.backend.services import (
     ChakesService,
-    ConnectionManager,
     EngineError,
     InvalidPromotionError,
     LobbyService,
@@ -145,7 +144,7 @@ def test_drawn_game_lobby_state_is_ended():
     lobby = Lobby("drawn")
     game = lobby.create_game(GameDef())
     game.record_winner(Player.NEUTRAL)
-    assert summarize(lobby, ConnectionManager(), "srv").state == "ended"
+    assert summarize(lobby, "srv").state == "ended"
 
 
 # ---------------------------------------------------------------------------
@@ -156,10 +155,12 @@ def test_drawn_game_lobby_state_is_ended():
 
 def _start(client, body=None, content=None):
     client.post("/api/lobby", params={"name": "cfg"})
-    kwargs = {"json": body} if content is None else {"content": content}
-    if content is not None:
-        kwargs["headers"] = {"content-type": "application/json"}
-    return client.post("/api/lobby/cfg/game", **kwargs)
+    api.lobbies["cfg"].assign_color("tok-white")
+    url, params = "/api/lobby/cfg/game", {"token": "tok-white"}
+    if content is None:
+        return client.post(url, params=params, json=body)
+    headers = {"content-type": "application/json"}
+    return client.post(url, params=params, content=content, headers=headers)
 
 
 @pytest.mark.parametrize(
@@ -386,3 +387,65 @@ def test_ws_engine_exception_reply(client, seated, ws_move, monkeypatch):
     assert result["ok"] is False
     assert result["error"] == "engine_error"
     assert game.version == 0
+
+
+# ---------------------------------------------------------------------------
+# Player / spectator counts follow live connections, not tokens ever seated.
+# ---------------------------------------------------------------------------
+
+
+def test_player_count_drops_when_player_disconnects_and_seat_is_kept(
+    client, ws_connect
+):
+    client.post("/api/lobby", params={"name": "leave"})
+    ws_connect("leave", token="tok-a").receive_json()
+    with client.websocket_connect("/api/lobby/leave/ws?token=tok-b") as ws:
+        assert ws.receive_json() == {"color": "black"}
+        assert _lobby_entry(client, "leave")["players"] == 2
+    assert _lobby_entry(client, "leave")["players"] == 1
+    # Same token reconnecting gets its colour back.
+    assert ws_connect("leave", token="tok-b").receive_json() == {"color": "black"}
+
+
+def test_second_tab_of_a_player_is_not_a_spectator(client, ws_connect):
+    client.post("/api/lobby", params={"name": "tabs"})
+    ws_connect("tabs", token="tok-a").receive_json()
+    assert ws_connect("tabs", token="tok-a").receive_json() == {"color": "white"}
+    ws_connect("tabs").receive_json()
+    entry = _lobby_entry(client, "tabs")
+    assert (entry["players"], entry["spectators"]) == (1, 1)
+
+
+def test_tokenless_connections_are_spectators(client, ws_connect):
+    client.post("/api/lobby", params={"name": "anon"})
+    ws_connect("anon").receive_json()
+    ws_connect("anon").receive_json()
+    entry = _lobby_entry(client, "anon")
+    assert (entry["players"], entry["spectators"]) == (0, 2)
+
+
+# ---------------------------------------------------------------------------
+# Only seated players may start a game.
+# ---------------------------------------------------------------------------
+
+
+def test_start_game_requires_a_seated_token(client, ws_connect):
+    client.post("/api/lobby", params={"name": "start"})
+    assert ws_connect("start", token="tok-a").receive_json() == {"color": "white"}
+    assert ws_connect("start", token="tok-b").receive_json() == {"color": "black"}
+    assert ws_connect("start", token="tok-c").receive_json() == {"color": "spectator"}
+
+    for params in ({}, {"token": ""}, {"token": "tok-c"}, {"token": "stranger"}):
+        r = client.post("/api/lobby/start/game", params=params)
+        assert r.status_code == 403
+        assert r.json() == {"detail": "Only seated players can start a game."}
+    assert client.get("/api/lobby/start").json()["game_id"] is None
+
+    for token in ("tok-a", "tok-b"):
+        r = client.post("/api/lobby/start/game", params={"token": token})
+        assert r.status_code == 200
+
+
+def test_start_game_on_unknown_lobby_is_404_even_with_token(client):
+    r = client.post("/api/lobby/nope/game", params={"token": "tok-a"})
+    assert r.status_code == 404

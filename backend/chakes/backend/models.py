@@ -6,10 +6,8 @@ import uuid
 from collections.abc import Callable
 from datetime import datetime
 from functools import cache
-from typing import TYPE_CHECKING, Annotated, Literal
-
-if TYPE_CHECKING:
-    from chakes.backend.services import ConnectionManager
+from collections import Counter
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, TypeAdapter, field_validator, model_validator
 
@@ -410,25 +408,82 @@ class ActiveGame:
 
 
 class Lobby:
+    """A named room: at most one game, two seats bound to session tokens, and
+    a count of live connections per token (kept in step by the WebSocket
+    handler through connect() / disconnect())."""
+
     _SLOTS = ("white", "black")
 
     def __init__(self, name: str):
         self.name = name
         self.game: ActiveGame | None = None
-        self._token_colors: dict[str, str] = {}
+        self._seats: dict[str, str] = {}  # colour -> token holding it
+        self._live: Counter[str | None] = (
+            Counter()
+        )  # token (None: anonymous) -> sockets
+
+    def color_of(self, token: str | None) -> str:
+        """The seat `token` holds, or "spectator"."""
+        if token:
+            for color, holder in self._seats.items():
+                if holder == token:
+                    return color
+        return "spectator"
+
+    def is_seated(self, token: str | None) -> bool:
+        return self.color_of(token) != "spectator"
+
+    def game_in_progress(self) -> bool:
+        return self.game is not None and self.game.winner is None
 
     def assign_color(self, token: str | None) -> str:
-        # Seats are bound to a session token so a player can rejoin. A join
-        # without a token can never be recognised again, so it only watches:
-        # handing it a seat would let anyone take over an unclaimed colour.
+        """Seat `token` if it has no seat yet and one is available.
+
+        Seats are bound to a session token so a player can rejoin. A join
+        without a token can never be recognised again, so it only watches:
+        handing it a seat would let anyone take over an unclaimed colour.
+        A seat whose holder has no live connection may go to someone else,
+        but only while no game is in progress: during a game it stays
+        reserved for its holder.
+        """
         if not token:
             return "spectator"
-        if token in self._token_colors:
-            return self._token_colors[token]
-        taken = set(self._token_colors.values())
-        color = next((s for s in self._SLOTS if s not in taken), "spectator")
-        self._token_colors[token] = color
+        if (color := self.color_of(token)) != "spectator":
+            return color
+        free = [c for c in self._SLOTS if c not in self._seats]
+        if not free and not self.game_in_progress():
+            free = [c for c in self._SLOTS if self._live[self._seats[c]] == 0]
+        if not free:
+            return "spectator"
+        self._seats[free[0]] = token
+        return free[0]
+
+    def connect(self, token: str | None) -> str:
+        """Register a live connection for `token` and return its colour."""
+        color = self.assign_color(token)
+        self._live[token or None] += 1
         return color
+
+    def disconnect(self, token: str | None) -> None:
+        """Unregister one live connection of `token` (seats are kept)."""
+        key = token or None
+        if self._live[key] > 1:
+            self._live[key] -= 1
+        else:
+            self._live.pop(key, None)
+
+    def connection_count(self) -> int:
+        return sum(self._live.values())
+
+    def players_online(self) -> int:
+        """Seats whose holder has at least one live connection."""
+        return sum(1 for token in self._seats.values() if self._live[token] > 0)
+
+    def spectators_online(self) -> int:
+        """Live connections of tokens holding no seat (a player's extra tabs
+        count as that player, not as spectators)."""
+        holders = set(self._seats.values())
+        return sum(n for token, n in self._live.items() if token not in holders)
 
     def create_game(self, game_def: GameDef) -> ActiveGame:
         self.game = ActiveGame(game_def)
@@ -459,9 +514,7 @@ class LobbySummary(BaseModel):
     settings: GameSettingsSummary | None
 
 
-def summarize(
-    lobby: Lobby, connections: ConnectionManager, server_name: str
-) -> LobbySummary:
+def summarize(lobby: Lobby, server_name: str) -> LobbySummary:
     game = lobby.game
     if game is None:
         state: Literal["waiting", "in_progress", "ended"] = "waiting"
@@ -469,10 +522,6 @@ def summarize(
         state = "in_progress"
     else:
         state = "ended"
-
-    players = sum(1 for c in lobby._token_colors.values() if c in ("white", "black"))
-    total = connections.connection_count(lobby.name)
-    spectators = max(0, total - players)
 
     settings: GameSettingsSummary | None = None
     if game is not None:
@@ -493,7 +542,7 @@ def summarize(
         name=lobby.name,
         server_name=server_name,
         state=state,
-        players=players,
-        spectators=spectators,
+        players=lobby.players_online(),
+        spectators=lobby.spectators_online(),
         settings=settings,
     )
