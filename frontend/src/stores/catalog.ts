@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
+import { describeError } from '@/services/api'
 import * as catalogApi from '@/services/catalogApi'
 import type { GameTypeInfo, OptionDescriptions, PieceGuide } from '@/services/catalogTypes'
 
@@ -32,7 +33,7 @@ export const useCatalogStore = defineStore('catalog', () => {
         optionDescriptions.value = types.options ?? {}
         loaded.value = true
       } catch (err) {
-        error.value = catalogApi.errorMessage(err)
+        error.value = describeError(err)
       } finally {
         loading.value = false
         inflight = null

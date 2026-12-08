@@ -1,5 +1,5 @@
 import { ref, shallowRef, toValue, watch, type MaybeRefOrGetter, type Ref, type ShallowRef } from 'vue'
-import { errorMessage } from '@/services/catalogApi'
+import { describeError } from '@/services/api'
 
 export type RequestStatus = 'loading' | 'ready' | 'error'
 
@@ -42,7 +42,7 @@ export function useLatestRequest<K, T>(
       status.value = 'ready'
     } catch (err) {
       if (mine !== seq) return
-      error.value = errorMessage(err)
+      error.value = describeError(err)
       status.value = 'error'
     }
   }

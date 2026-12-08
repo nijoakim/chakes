@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { ApiError } from './api'
-import { errorDetail, errorMessage, getGameTypesInfo, getPieceDefs } from './catalogApi'
+import { ApiError, describeError, errorDetail } from './api'
+import { getGameTypesInfo, getPieceDefs } from './catalogApi'
 
 function mockFetch(status: number, body: string, statusText = '') {
-  const fetchMock = vi.fn(async () => new Response(body, { status, statusText }))
+  const fetchMock = vi.fn<typeof fetch>(async () => new Response(body, { status, statusText }))
   vi.stubGlobal('fetch', fetchMock)
   return fetchMock
 }
@@ -37,11 +37,11 @@ describe('errorDetail', () => {
   })
 })
 
-describe('getJson via the catalog calls', () => {
+describe('fetchJson via the catalog calls', () => {
   it('returns the parsed body on success', async () => {
     const fetchMock = mockFetch(200, JSON.stringify({ pieces: [{ name: 'Rook', default_cooldown: 3 }] }))
     await expect(getPieceDefs('chess 960')).resolves.toEqual([{ name: 'Rook', default_cooldown: 3 }])
-    expect(fetchMock).toHaveBeenCalledWith('/api/piece-defs?game_type=chess%20960')
+    expect(fetchMock).toHaveBeenCalledWith('/api/piece-defs?game_type=chess%20960', undefined)
   })
 
   it('throws an ApiError carrying the server detail', async () => {
@@ -51,14 +51,15 @@ describe('getJson via the catalog calls', () => {
     expect((err as ApiError).status).toBe(422)
     expect((err as ApiError).detail).toBe('Unknown game type: foo')
     expect((err as ApiError).message).toContain('Unknown game type: foo')
-    expect(errorMessage(err)).toBe('Unknown game type: foo')
+    expect(describeError(err)).toBe('Unknown game type: foo')
   })
 })
 
-describe('errorMessage', () => {
-  it('describes network failures and unknown errors', () => {
-    expect(errorMessage(new TypeError('Failed to fetch'))).toMatch(/reach the server/)
-    expect(errorMessage(new ApiError('GET /x failed: 500', 500, ''))).toBe('GET /x failed: 500')
-    expect(errorMessage('weird')).toBe('Something went wrong.')
+describe('describeError', () => {
+  it('describes network failures, empty server details and unknown errors', () => {
+    expect(describeError(new TypeError('Failed to fetch'))).toMatch(/reach the server/)
+    expect(describeError(new ApiError('GET /x failed: 500', 500, ''))).toBe('The server answered 500.')
+    expect(describeError(new Error('boom'))).toBe('boom')
+    expect(describeError('weird')).toBe('Something went wrong.')
   })
 })

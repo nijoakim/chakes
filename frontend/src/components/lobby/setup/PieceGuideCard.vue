@@ -6,7 +6,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useCatalogStore } from '@/stores/catalog'
-import { errorMessage } from '@/services/catalogApi'
+import { describeError } from '@/services/api'
 import PieceMoveDiagram from '../PieceMoveDiagram.vue'
 
 const props = defineProps<{
@@ -29,7 +29,7 @@ async function load(gameType: string) {
   try {
     await catalog.loadPieceGuide(gameType)
   } catch (err) {
-    if (mine === seq) error.value = errorMessage(err)
+    if (mine === seq) error.value = describeError(err)
   }
 }
 

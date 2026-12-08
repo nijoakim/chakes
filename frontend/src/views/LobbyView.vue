@@ -237,6 +237,7 @@ const { copied, copy } = useCopyToClipboard()
         </p>
         <GameSetup
           :initial-settings="lastSettings"
+          :busy="starting"
           @start="onStartGame"
         />
       </template>

@@ -1,4 +1,4 @@
-import type { LobbyListResponse, PieceDef } from './types'
+import type { LobbyListResponse } from './types'
 import type { GameSettings } from '@/chakes/types'
 
 /**
@@ -44,7 +44,8 @@ export function formatDetail(detail: unknown): string {
   return detail == null ? '' : JSON.stringify(detail)
 }
 
-function errorDetail(body: string): string {
+/** Readable error text from a response body: FastAPI's `detail`, else the raw body. */
+export function errorDetail(body: string): string {
   try {
     const parsed: unknown = JSON.parse(body)
     if (parsed && typeof parsed === 'object' && 'detail' in parsed) {
@@ -54,13 +55,16 @@ function errorDetail(body: string): string {
   } catch {
     // not JSON; fall through to the raw body
   }
-  return body
+  return body.trim()
 }
 
 /** Message for showing a failed request to the user. */
 export function describeError(e: unknown): string {
   if (e instanceof ApiError) return e.detail || `The server answered ${e.status}.`
-  return "Couldn't reach the server. Check your connection and try again."
+  // fetch() rejects with a TypeError when the server can't be reached.
+  if (e instanceof TypeError) return "Couldn't reach the server. Check your connection and try again."
+  if (e instanceof Error && e.message) return e.message
+  return 'Something went wrong.'
 }
 
 export async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
@@ -81,12 +85,6 @@ export async function createLobby(name?: string): Promise<string> {
   const url = name ? `/api/lobby?name=${encodeURIComponent(name)}` : '/api/lobby'
   const data = await fetchJson<{ lobby: string }>(url, { method: 'POST' })
   return String(data.lobby)
-}
-
-export async function getPieceDefs(gameType?: string): Promise<PieceDef[]> {
-  const url = gameType ? `/api/piece-defs?game_type=${encodeURIComponent(gameType)}` : '/api/piece-defs'
-  const data = await fetchJson<{ pieces: PieceDef[] }>(url)
-  return data.pieces
 }
 
 /**
