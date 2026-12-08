@@ -5,6 +5,11 @@
   just-captured piece. Emits raw click and right-click events; all game-logic
   decisions are left to the parent. Piece slides are driven by ChakesBoard,
   which finds the piece through its `square-piece` class.
+
+  Accessibility attributes (role, tabindex, aria-label, aria-selected) and
+  keyboard handling come from ChakesBoard and fall through to the root; this
+  component only draws the keyboard focus ring. Pieces inside are decorative:
+  the square's aria-label names them.
 -->
 
 <script setup lang="ts">
@@ -152,12 +157,14 @@ onBeforeUnmount(() => {
       v-if="ghost"
       :key="ghost.id"
       class="capture-ghost"
+      decorative
       :name="ghost.piece.name"
       :color="ghost.piece.owner"
     />
     <PieceSprite
       v-if="piece"
       class="square-piece"
+      decorative
       :class="{ shake: isRejected }"
       :name="piece.name"
       :color="piece.owner"
@@ -181,6 +188,10 @@ onBeforeUnmount(() => {
       v-if="isRejected"
       class="rejected-flash"
     />
+    <div
+      class="focus-ring"
+      aria-hidden="true"
+    />
   </BoardSquare>
 </template>
 
@@ -193,7 +204,8 @@ onBeforeUnmount(() => {
 /* Stacking, bottom to top: square colour, selected / legal marker
    (BoardSquare ::before/::after), last-move mark / check pulse / cooldown
    fill / ready flash, capture ghost and piece (z 1), cooldown bar (z 2),
-   rejected flash (z 3); a sliding piece is lifted to z 5 by ChakesBoard. */
+   rejected flash (z 3), keyboard focus ring (z 4); a sliding piece is lifted
+   to z 5 by ChakesBoard. */
 .square-piece {
   position: relative;
   z-index: 1;
@@ -326,6 +338,33 @@ onBeforeUnmount(() => {
 @keyframes check-pulse {
   from { opacity: 0.45; }
   to   { opacity: 1; }
+}
+
+/* Keyboard focus: a two-tone ring drawn inside the square (no layout shift,
+   never clipped by neighbours). Dark navy outside and white inside, so one of
+   the two contrasts with light squares, dark squares and every tint
+   (selection, last move, check) under it, and a ring reads differently from
+   those fills and from the legal-move dot / corner wedges. Keyboard focus
+   only: a mouse click focuses the square too, but :focus-visible stays off. */
+.focus-ring {
+  display: none;
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+  --ring: max(2px, calc(var(--sq, 64px) * 0.05));
+  box-shadow:
+    inset 0 0 0 var(--ring) var(--board-focus, #0b2e7a),
+    inset 0 0 0 calc(var(--ring) * 2) var(--board-focus-inner, #fff);
+}
+.chakes-square:focus { outline: none; }
+.chakes-square:focus-visible > .focus-ring { display: block; }
+@media (forced-colors: active) {
+  /* Box shadows are dropped in forced colours; use a system-colour outline. */
+  .chakes-square:focus-visible {
+    outline: 3px solid Highlight;
+    outline-offset: -3px;
+  }
 }
 
 /* Captured piece: shrinks and fades away under the arriving piece. */
