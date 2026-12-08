@@ -10,13 +10,20 @@ from typing import Any, cast
 from fastapi import WebSocket
 
 import chakes.backend.api as api
-from chakes.backend.models import ActiveGame, GameDef, MoveMessage, Pos, compute_snapshot
+from chakes.backend.models import (
+    ActiveGame,
+    GameDef,
+    MoveMessage,
+    Pos,
+    compute_snapshot,
+)
 from chakes.engine.engine import Player
 
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
 
 class _RecordingWS:
     """Stands in for both the mover's socket (send_json) and broadcast targets (send_text)."""
@@ -40,20 +47,28 @@ def _setup_lobby(name: str = "room") -> tuple[_RecordingWS, ActiveGame]:
     return ws, game
 
 
-def _move_msg(game_id: uuid.UUID, src: tuple[int, int], dst: tuple[int, int]) -> MoveMessage:
+def _move_msg(
+    game_id: uuid.UUID, src: tuple[int, int], dst: tuple[int, int]
+) -> MoveMessage:
     return MoveMessage(
-        type="move", game_id=game_id,
-        src=Pos(x=src[0], y=src[1]), dst=Pos(x=dst[0], y=dst[1]),
+        type="move",
+        game_id=game_id,
+        src=Pos(x=src[0], y=src[1]),
+        dst=Pos(x=dst[0], y=dst[1]),
         client_move_id="cm",
     )
 
 
 def _ws_move(ws, game_id: str, src: tuple[int, int], dst: tuple[int, int]) -> None:
-    ws.send_json({
-        "type": "move", "game_id": game_id,
-        "src": {"x": src[0], "y": src[1]}, "dst": {"x": dst[0], "y": dst[1]},
-        "client_move_id": f"{src}-{dst}",
-    })
+    ws.send_json(
+        {
+            "type": "move",
+            "game_id": game_id,
+            "src": {"x": src[0], "y": src[1]},
+            "dst": {"x": dst[0], "y": dst[1]},
+            "client_move_id": f"{src}-{dst}",
+        }
+    )
 
 
 def _join(ws_connect, lobby_name: str):
@@ -72,6 +87,7 @@ _FOOLS_MATE = [((5, 1), (5, 2)), ((4, 6), (4, 4)), ((6, 1), (6, 3)), ((3, 7), (7
 # message, so no sleeping is needed: each step reads exactly what it expects.
 # ---------------------------------------------------------------------------
 
+
 def test_join_state_includes_version_and_legal_moves(ws_connect, lobby_with_game):
     name, game_id = lobby_with_game
     _, state = _join(ws_connect, name)
@@ -80,7 +96,9 @@ def test_join_state_includes_version_and_legal_moves(ws_connect, lobby_with_game
     assert "4,1" in state["legal_moves"]
 
 
-def test_move_sends_result_then_board_then_versioned_legal_moves(ws_connect, lobby_with_game):
+def test_move_sends_result_then_board_then_versioned_legal_moves(
+    ws_connect, lobby_with_game
+):
     name, game_id = lobby_with_game
     ws, _ = _join(ws_connect, name)
 
@@ -126,7 +144,9 @@ def test_per_square_legal_moves_reply_includes_version(ws_connect, lobby_with_ga
     assert reply["moves"] == [[4, 4]]
 
 
-def test_checkmate_winner_arrives_on_legal_moves_push(client, ws_connect, lobby_with_game):
+def test_checkmate_winner_arrives_on_legal_moves_push(
+    client, ws_connect, lobby_with_game
+):
     name, game_id = lobby_with_game
     white, _ = _join(ws_connect, name)
     black = ws_connect(name, token="tok-black")
@@ -147,11 +167,15 @@ def test_checkmate_winner_arrives_on_legal_moves_push(client, ws_connect, lobby_
     assert "winner" not in board  # board is broadcast before winner detection
     assert push["winner"] == "black"
 
-    entry = next(e for e in client.get("/api/lobby").json()["lobbies"] if e["name"] == name)
+    entry = next(
+        e for e in client.get("/api/lobby").json()["lobbies"] if e["name"] == name
+    )
     assert entry["state"] == "ended"
 
 
-def test_rest_legal_moves_reports_version_after_move(client, ws_connect, lobby_with_game):
+def test_rest_legal_moves_reports_version_after_move(
+    client, ws_connect, lobby_with_game
+):
     # Moves go over the WebSocket only (the sender's seat must be known); the
     # REST legal-moves read still reports the board version it answers for.
     name, game_id = lobby_with_game
@@ -162,13 +186,16 @@ def test_rest_legal_moves_reports_version_after_move(client, ws_connect, lobby_w
     assert ws.receive_json()["version"] == 1  # board
     assert "4,3" in ws.receive_json()["legal_moves"]  # legal-moves push
 
-    r = client.get(f"/api/lobby/{name}/game/{game_id}/legal-moves", params={"r": 3, "c": 4})
+    r = client.get(
+        f"/api/lobby/{name}/game/{game_id}/legal-moves", params={"r": 3, "c": 4}
+    )
     assert r.json() == {"version": 1, "moves": [[4, 4]]}
 
 
 # ---------------------------------------------------------------------------
 # Background task, driven directly (deterministic: tasks are awaited)
 # ---------------------------------------------------------------------------
+
 
 async def test_handle_move_returns_before_snapshot_finishes(monkeypatch):
     ws, game = _setup_lobby()
@@ -180,7 +207,9 @@ async def test_handle_move_returns_before_snapshot_finishes(monkeypatch):
 
     monkeypatch.setattr(api, "compute_snapshot", gated)
 
-    await api._handle_move(cast(WebSocket, ws), "room", "white", _move_msg(game.id, (4, 1), (4, 3)))
+    await api._handle_move(
+        cast(WebSocket, ws), "room", "white", _move_msg(game.id, (4, 1), (4, 3))
+    )
 
     # Handler returned with the snapshot still blocked: result + board only.
     assert [m.get("type") for m in ws.sent] == ["move_result", None]
@@ -207,7 +236,9 @@ async def test_superseded_snapshot_is_dropped(monkeypatch):
     assert ws.sent == []
 
 
-async def test_superseded_snapshot_latches_winner_and_sends_it_without_moves(monkeypatch):
+async def test_superseded_snapshot_latches_winner_and_sends_it_without_moves(
+    monkeypatch,
+):
     ws, game = _setup_lobby()
 
     def superseded(board):
@@ -220,7 +251,9 @@ async def test_superseded_snapshot_latches_winner_and_sends_it_without_moves(mon
 
     assert game.winner == "white"
     assert game.timestamp_end is not None
-    assert ws.sent == [{"legal_moves": {}, "game_id": str(game.id), "version": 0, "winner": "white"}]
+    assert ws.sent == [
+        {"legal_moves": {}, "game_id": str(game.id), "version": 0, "winner": "white"}
+    ]
 
 
 async def test_superseded_snapshot_does_not_resend_already_latched_winner(monkeypatch):
@@ -270,7 +303,12 @@ async def test_winner_from_slower_stale_task_is_still_broadcast(monkeypatch):
 
     assert game.winner == "white"
     assert len(ws.sent) == 2
-    assert ws.sent[1] == {"legal_moves": {}, "game_id": str(game.id), "version": 1, "winner": "white"}
+    assert ws.sent[1] == {
+        "legal_moves": {},
+        "game_id": str(game.id),
+        "version": 1,
+        "winner": "white",
+    }
 
 
 async def test_snapshot_dropped_when_lobby_has_new_game(monkeypatch):
@@ -313,7 +351,11 @@ async def test_snapshot_runs_on_a_copy_of_the_board(monkeypatch):
 async def test_current_snapshot_is_broadcast_with_version_and_winner(monkeypatch):
     ws, game = _setup_lobby()
     game.version = 7
-    monkeypatch.setattr(api, "compute_snapshot", lambda board: (compute_snapshot(board)[0], Player.BLACK))
+    monkeypatch.setattr(
+        api,
+        "compute_snapshot",
+        lambda board: (compute_snapshot(board)[0], Player.BLACK),
+    )
     await api._push_legal_moves("room", game)
     assert len(ws.sent) == 1
     assert ws.sent[0]["version"] == 7
@@ -329,7 +371,9 @@ async def test_background_task_exception_is_logged(monkeypatch, caplog):
 
     monkeypatch.setattr(api, "compute_snapshot", broken)
     with caplog.at_level(logging.ERROR, logger="chakes.backend.api"):
-        await api._handle_move(cast(WebSocket, ws), "room", "white", _move_msg(game.id, (4, 1), (4, 3)))
+        await api._handle_move(
+            cast(WebSocket, ws), "room", "white", _move_msg(game.id, (4, 1), (4, 3))
+        )
         await api.drain_background_tasks()
 
     errors = [r for r in caplog.records if r.levelno == logging.ERROR and r.exc_info]

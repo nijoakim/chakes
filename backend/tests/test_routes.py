@@ -6,6 +6,7 @@ from chakes.backend.models import ActiveGame, GameDef
 # GET /api/game-types
 # ---------------------------------------------------------------------------
 
+
 def test_game_types_returns_200(client):
     r = client.get("/api/game-types")
     assert r.status_code == 200
@@ -20,6 +21,7 @@ def test_game_types_contains_orthodox(client):
 # ---------------------------------------------------------------------------
 # GET /api/piece-defs
 # ---------------------------------------------------------------------------
+
 
 def test_piece_defs_default_returns_200(client):
     r = client.get("/api/piece-defs")
@@ -41,6 +43,7 @@ def test_piece_defs_default_and_knighted_differ(client):
 # POST /api/lobby
 # ---------------------------------------------------------------------------
 
+
 def test_lobby_create_no_body_returns_200(client):
     r = client.post("/api/lobby")
     assert r.status_code == 200
@@ -59,6 +62,7 @@ def test_lobby_create_with_name_returns_that_name(client):
 # ---------------------------------------------------------------------------
 # GET /api/lobby/{name}
 # ---------------------------------------------------------------------------
+
 
 def test_lobby_get_returns_expected_keys(client):
     client.post("/api/lobby", params={"name": "alpha"})
@@ -84,6 +88,7 @@ def test_lobby_get_game_id_none_before_game_created(client):
 # ---------------------------------------------------------------------------
 # GameStateMessage shape
 # ---------------------------------------------------------------------------
+
 
 def test_game_state_message_board_dimensions():
     game = ActiveGame(GameDef())
@@ -121,6 +126,7 @@ def test_game_state_message_no_winner_omits_winner_key():
 # GET /api/server
 # ---------------------------------------------------------------------------
 
+
 def test_server_endpoint_returns_200(client):
     r = client.get("/api/server")
     assert r.status_code == 200
@@ -133,6 +139,7 @@ def test_server_endpoint_returns_name_key(client):
 
 def test_server_endpoint_name_matches_module_constant(client):
     from chakes.backend.server_identity import SERVER_NAME
+
     r = client.get("/api/server")
     assert r.json()["name"] == SERVER_NAME
 
@@ -140,6 +147,7 @@ def test_server_endpoint_name_matches_module_constant(client):
 # ---------------------------------------------------------------------------
 # GET /api/lobby (list)
 # ---------------------------------------------------------------------------
+
 
 def test_lobby_list_returns_200(client):
     r = client.get("/api/lobby")
@@ -169,7 +177,14 @@ def test_lobby_list_entry_has_required_keys(client):
     client.post("/api/lobby", params={"name": "list-keys"})
     r = client.get("/api/lobby")
     entry = r.json()["lobbies"][0]
-    assert {"name", "server_name", "state", "players", "spectators", "settings"} <= entry.keys()
+    assert {
+        "name",
+        "server_name",
+        "state",
+        "players",
+        "spectators",
+        "settings",
+    } <= entry.keys()
 
 
 def test_lobby_list_entry_state_is_waiting_before_game_create(client):
@@ -179,7 +194,9 @@ def test_lobby_list_entry_state_is_waiting_before_game_create(client):
     assert entry["state"] == "waiting"
 
 
-def test_lobby_list_entry_state_is_in_progress_after_game_create(client, lobby_with_game):
+def test_lobby_list_entry_state_is_in_progress_after_game_create(
+    client, lobby_with_game
+):
     name, _ = lobby_with_game
     r = client.get("/api/lobby")
     entry = next(e for e in r.json()["lobbies"] if e["name"] == name)

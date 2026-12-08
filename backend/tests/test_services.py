@@ -14,6 +14,7 @@ from chakes.engine.engine import Player
 # LobbyService
 # ---------------------------------------------------------------------------
 
+
 def test_lobby_service_get_or_create_creates_missing_lobby():
     svc = LobbyService()
     lobby = svc.get_or_create("new-lobby")
@@ -24,7 +25,9 @@ def test_lobby_service_get_or_create_creates_missing_lobby():
 def test_lobby_service_create_no_name_returns_adjective_animal():
     svc = LobbyService()
     lobby = svc.create()
-    assert re.fullmatch(r"[a-z]+-[a-z]+", lobby.name), f"unexpected name: {lobby.name!r}"
+    assert re.fullmatch(r"[a-z]+-[a-z]+", lobby.name), (
+        f"unexpected name: {lobby.name!r}"
+    )
 
 
 def test_lobby_service_remove_is_idempotent():
@@ -45,6 +48,7 @@ def test_lobby_service_remove_deletes_lobby():
 # ChakesService — move dispatch
 # ---------------------------------------------------------------------------
 
+
 def test_chakes_service_legal_moves_for_center_pawn_non_empty():
     lobbies = LobbyService()
     svc = ChakesService(lobbies)
@@ -64,7 +68,10 @@ def test_chakes_service_applying_legal_move_mutates_board():
     [[dx, dy]] = svc.get_legal_moves("test-lobby", game.id, src)[:1]
 
     from chakes.backend.models import MoveRequest
-    result = svc.move("test-lobby", game.id, MoveRequest(src=src, dst=Pos(x=dx, y=dy)), color="white")
+
+    result = svc.move(
+        "test-lobby", game.id, MoveRequest(src=src, dst=Pos(x=dx, y=dy)), color="white"
+    )
 
     assert result is not None
     assert result._get_piece(Pos(x=dx, y=dy)) is not None
@@ -74,6 +81,7 @@ def test_chakes_service_applying_legal_move_mutates_board():
 # ---------------------------------------------------------------------------
 # ConnectionManager.broadcast
 # ---------------------------------------------------------------------------
+
 
 class _OkWebSocket:
     def __init__(self):
@@ -116,6 +124,7 @@ async def test_broadcast_does_not_propagate_exception_from_failing_socket():
 # Server identity
 # ---------------------------------------------------------------------------
 
+
 def test_generate_server_name_matches_format():
     assert re.fullmatch(r"[a-z]+-[a-z]+", generate_server_name())
 
@@ -123,12 +132,14 @@ def test_generate_server_name_matches_format():
 def test_server_name_constant_is_stable_within_process():
     from chakes.backend.server_identity import SERVER_NAME as sn1
     from chakes.backend.server_identity import SERVER_NAME as sn2
+
     assert sn1 is sn2
 
 
 # ---------------------------------------------------------------------------
 # ActiveGame winner caching
 # ---------------------------------------------------------------------------
+
 
 def _service_with_game(game_def: GameDef = GameDef()):
     lobbies = LobbyService()
@@ -168,13 +179,19 @@ def test_active_game_record_winner_none_is_noop():
 
 def test_active_game_winner_remains_none_while_game_in_progress():
     svc, game = _service_with_game()
-    svc.move("test", game.id, MoveRequest(src=Pos(x=4, y=1), dst=Pos(x=4, y=2)), color="white")
+    svc.move(
+        "test",
+        game.id,
+        MoveRequest(src=Pos(x=4, y=1), dst=Pos(x=4, y=2)),
+        color="white",
+    )
     assert game.winner is None
 
 
 # ---------------------------------------------------------------------------
 # ChakesService.move — versioning, no snapshot on the move path
 # ---------------------------------------------------------------------------
+
 
 def test_new_game_starts_at_version_zero():
     _, game = _service_with_game()
@@ -183,15 +200,33 @@ def test_new_game_starts_at_version_zero():
 
 def test_move_bumps_version():
     svc, game = _service_with_game()
-    svc.move("test", game.id, MoveRequest(src=Pos(x=4, y=1), dst=Pos(x=4, y=3)), color="white")
+    svc.move(
+        "test",
+        game.id,
+        MoveRequest(src=Pos(x=4, y=1), dst=Pos(x=4, y=3)),
+        color="white",
+    )
     assert game.version == 1
-    svc.move("test", game.id, MoveRequest(src=Pos(x=4, y=6), dst=Pos(x=4, y=4)), color="black")
+    svc.move(
+        "test",
+        game.id,
+        MoveRequest(src=Pos(x=4, y=6), dst=Pos(x=4, y=4)),
+        color="black",
+    )
     assert game.version == 2
 
 
 def test_illegal_move_does_not_bump_version():
     svc, game = _service_with_game()
-    assert svc.move("test", game.id, MoveRequest(src=Pos(x=4, y=1), dst=Pos(x=4, y=4)), color="white") is None
+    assert (
+        svc.move(
+            "test",
+            game.id,
+            MoveRequest(src=Pos(x=4, y=1), dst=Pos(x=4, y=4)),
+            color="white",
+        )
+        is None
+    )
     assert game.version == 0
 
 
@@ -203,7 +238,15 @@ def test_move_does_not_compute_snapshot():
 
     game.snapshot = boom  # type: ignore[method-assign]
     game.state.all_legal_moves = boom  # type: ignore[method-assign]
-    assert svc.move("test", game.id, MoveRequest(src=Pos(x=4, y=1), dst=Pos(x=4, y=3)), color="white") is not None
+    assert (
+        svc.move(
+            "test",
+            game.id,
+            MoveRequest(src=Pos(x=4, y=1), dst=Pos(x=4, y=3)),
+            color="white",
+        )
+        is not None
+    )
 
 
 def test_compute_snapshot_reads_only_given_board():
@@ -214,7 +257,12 @@ def test_compute_snapshot_reads_only_given_board():
 
     svc, game = _service_with_game()
     board = deepcopy(game.state)
-    svc.move("test", game.id, MoveRequest(src=Pos(x=4, y=1), dst=Pos(x=4, y=3)), color="white")
+    svc.move(
+        "test",
+        game.id,
+        MoveRequest(src=Pos(x=4, y=1), dst=Pos(x=4, y=3)),
+        color="white",
+    )
     moves, winner = compute_snapshot(board)
     assert EnginePos(4, 1) in moves
     assert EnginePos(4, 3) not in moves
@@ -225,6 +273,7 @@ def test_compute_snapshot_reads_only_given_board():
 # Lobby summary
 # ---------------------------------------------------------------------------
 
+
 class _FakeWS:
     pass
 
@@ -232,7 +281,9 @@ class _FakeWS:
 def _connections_with(lobby_name: str, count: int) -> ConnectionManager:
     mgr = ConnectionManager()
     if count > 0:
-        mgr._connections[lobby_name] = cast(list[WebSocket], [_FakeWS() for _ in range(count)])
+        mgr._connections[lobby_name] = cast(
+            list[WebSocket], [_FakeWS() for _ in range(count)]
+        )
     return mgr
 
 

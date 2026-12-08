@@ -9,16 +9,35 @@ from typing import Any
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
 
-from chakes.backend.messages import AllLegalMovesMessage, GameStateMessage, LobbyJoinedMessage
+from chakes.backend.messages import (
+    AllLegalMovesMessage,
+    GameStateMessage,
+    LobbyJoinedMessage,
+)
 from chakes.backend.models import (
-    ActiveGame, GameDef, MoveRequest, Pos, _DEFAULT_PIECE_NAMES, GAME_TYPES,
-    INCOMING_ADAPTER, IncomingMessage, PingMessage, MoveMessage, LegalMovesMessage,
-    compute_snapshot, serialize_legal_moves, summarize,
+    ActiveGame,
+    GameDef,
+    MoveRequest,
+    Pos,
+    _DEFAULT_PIECE_NAMES,
+    GAME_TYPES,
+    INCOMING_ADAPTER,
+    IncomingMessage,
+    PingMessage,
+    MoveMessage,
+    LegalMovesMessage,
+    compute_snapshot,
+    serialize_legal_moves,
+    summarize,
 )
 from chakes.engine.engine import Pos as EnginePos, piece_defs as engine_piece_defs
 from chakes.backend.server_identity import SERVER_NAME
 from chakes.backend.services import (
-    ChakesService, ConnectionManager, InvalidLobbyNameError, LobbyExistsError, LobbyService,
+    ChakesService,
+    ConnectionManager,
+    InvalidLobbyNameError,
+    LobbyExistsError,
+    LobbyService,
     MoveNotAllowedError,
 )
 from chakes.backend.catalog import game_types_payload, piece_guide
@@ -74,18 +93,29 @@ async def _push_legal_moves(lobby_name: str, game: ActiveGame) -> None:
             # without it. Empty legal_moves + stale version: clients apply the
             # winner and ignore the (absent) moves.
             if newly_latched:
-                await connections.broadcast(lobby_name, AllLegalMovesMessage(
-                    legal_moves={}, game_id=str(game.id), version=version, winner=game.winner,
-                ))
+                await connections.broadcast(
+                    lobby_name,
+                    AllLegalMovesMessage(
+                        legal_moves={},
+                        game_id=str(game.id),
+                        version=version,
+                        winner=game.winner,
+                    ),
+                )
             return
-        await connections.broadcast(lobby_name, AllLegalMovesMessage(
-            legal_moves=serialize_legal_moves(all_moves),
-            game_id=str(game.id),
-            version=version,
-            winner=game.winner,
-        ))
+        await connections.broadcast(
+            lobby_name,
+            AllLegalMovesMessage(
+                legal_moves=serialize_legal_moves(all_moves),
+                game_id=str(game.id),
+                version=version,
+                winner=game.winner,
+            ),
+        )
     except Exception:
-        logger.exception("Legal-moves push failed for lobby %r, game %s", lobby_name, game.id)
+        logger.exception(
+            "Legal-moves push failed for lobby %r, game %s", lobby_name, game.id
+        )
 
 
 async def _parse_incoming(ws: WebSocket, raw_text: str) -> IncomingMessage | None:
@@ -97,7 +127,13 @@ async def _parse_incoming(ws: WebSocket, raw_text: str) -> IncomingMessage | Non
     try:
         return INCOMING_ADAPTER.validate_python(data)
     except ValidationError as e:
-        await ws.send_json({"type": "error", "error": "invalid_message", "detail": e.errors(include_url=False)})
+        await ws.send_json(
+            {
+                "type": "error",
+                "error": "invalid_message",
+                "detail": e.errors(include_url=False),
+            }
+        )
         return None
 
 
@@ -126,8 +162,7 @@ def piece_defs_list(game_type: str | None = None) -> dict[str, Any]:
         names = _DEFAULT_PIECE_NAMES
     return {
         "pieces": [
-            {"name": n, "default_cooldown": engine_piece_defs[n][0]}
-            for n in names
+            {"name": n, "default_cooldown": engine_piece_defs[n][0]} for n in names
         ]
     }
 
@@ -139,7 +174,8 @@ def initial_board(game_type: str | None = None) -> dict[str, Any]:
     board = [
         [
             {"name": p.name, "owner": "white" if p.owner.name == "WHITE" else "black"}
-            if (p := state.piece_at(EnginePos(c, r))) else None
+            if (p := state.piece_at(EnginePos(c, r)))
+            else None
             for c in range(state.size_x)
         ]
         for r in range(state.size_y)
@@ -151,7 +187,9 @@ def initial_board(game_type: str | None = None) -> dict[str, Any]:
 def lobby_list() -> dict[str, Any]:
     return {
         "server_name": SERVER_NAME,
-        "lobbies": [summarize(lob, connections, SERVER_NAME) for lob in lobbies.values()],
+        "lobbies": [
+            summarize(lob, connections, SERVER_NAME) for lob in lobbies.values()
+        ],
     }
 
 
@@ -162,7 +200,9 @@ def lobby_create(name: str | None = None) -> dict[str, str]:
     except InvalidLobbyNameError as e:
         raise HTTPException(status_code=422, detail=str(e)) from e
     except LobbyExistsError as e:
-        raise HTTPException(status_code=409, detail=f"A lobby named {name!r} already exists.") from e
+        raise HTTPException(
+            status_code=409, detail=f"A lobby named {name!r} already exists."
+        ) from e
     return {"lobby": lobby.name}
 
 
@@ -212,33 +252,75 @@ async def _handle_move(ws: WebSocket, lobby: str, color: str, msg: MoveMessage) 
     try:
         game = chakes.move(lobby, msg.game_id, move, color=color)
     except MoveNotAllowedError:
-        await ws.send_json({"type": "move_result", "ok": False, "error": "not_your_piece", "client_move_id": client_move_id})
+        await ws.send_json(
+            {
+                "type": "move_result",
+                "ok": False,
+                "error": "not_your_piece",
+                "client_move_id": client_move_id,
+            }
+        )
         return
     except ValueError:
-        await ws.send_json({"type": "move_result", "ok": False, "error": "game_not_found", "game_id": str(msg.game_id), "client_move_id": client_move_id})
+        await ws.send_json(
+            {
+                "type": "move_result",
+                "ok": False,
+                "error": "game_not_found",
+                "game_id": str(msg.game_id),
+                "client_move_id": client_move_id,
+            }
+        )
         return
     if game is None:
-        await ws.send_json({"type": "move_result", "ok": False, "error": "illegal_move", "client_move_id": client_move_id})
+        await ws.send_json(
+            {
+                "type": "move_result",
+                "ok": False,
+                "error": "illegal_move",
+                "client_move_id": client_move_id,
+            }
+        )
     else:
-        await ws.send_json({"type": "move_result", "ok": True, "client_move_id": client_move_id})
-        await connections.broadcast(lobby, GameStateMessage.from_active_game(game, include_immutables=False, include_legal_moves=False))
+        await ws.send_json(
+            {"type": "move_result", "ok": True, "client_move_id": client_move_id}
+        )
+        await connections.broadcast(
+            lobby,
+            GameStateMessage.from_active_game(
+                game, include_immutables=False, include_legal_moves=False
+            ),
+        )
         # Legal moves + winner detection are slow; compute them in the
         # background so this socket's receive loop is free right away.
         _spawn(_push_legal_moves(lobby, game))
 
 
-async def _handle_legal_moves(ws: WebSocket, lobby: str, msg: LegalMovesMessage) -> None:
+async def _handle_legal_moves(
+    ws: WebSocket, lobby: str, msg: LegalMovesMessage
+) -> None:
     try:
         game = chakes.get_game(lobby, msg.game_id)
     except ValueError:
-        await ws.send_json({"type": "legal_moves", "error": "game_not_found", "game_id": str(msg.game_id)})
+        await ws.send_json(
+            {
+                "type": "legal_moves",
+                "error": "game_not_found",
+                "game_id": str(msg.game_id),
+            }
+        )
         return
     # Cheap: only this one piece's legal moves, on the current board.
     moves = game.get_legal_moves(msg.pos)
-    await ws.send_json({
-        "type": "legal_moves", "game_id": str(game.id), "version": game.version,
-        "pos": msg.pos.model_dump(), "moves": moves,
-    })
+    await ws.send_json(
+        {
+            "type": "legal_moves",
+            "game_id": str(game.id),
+            "version": game.version,
+            "pos": msg.pos.model_dump(),
+            "moves": moves,
+        }
+    )
 
 
 @router.websocket("/lobby/{name}/ws")
@@ -284,7 +366,9 @@ def piece_guide_list(game_type: str | None = None) -> dict[str, Any]:
 
 
 @router.get("/setup-preview")
-def setup_preview(game_type: str | None = None, upside_down: bool = False) -> dict[str, Any]:
+def setup_preview(
+    game_type: str | None = None, upside_down: bool = False
+) -> dict[str, Any]:
     """Starting position as the game will be created, including the upside-down option."""
     state = GAME_TYPES.get(game_type or "orthodox", GAME_TYPES["orthodox"])[1]()
     if upside_down:

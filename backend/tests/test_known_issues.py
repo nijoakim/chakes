@@ -7,7 +7,7 @@ from chakes.backend.models import ActiveGame, GameDef
 
 @pytest.mark.xfail(
     reason="NEUTRAL winner serializes to 'black' instead of 'neutral':"
-           " messages.py uses `winner.name == 'WHITE'` with no NEUTRAL branch",
+    " messages.py uses `winner.name == 'WHITE'` with no NEUTRAL branch",
     strict=True,
 )
 def test_neutral_winner_serializes_as_neutral():
@@ -19,7 +19,7 @@ def test_neutral_winner_serializes_as_neutral():
 
 @pytest.mark.xfail(
     reason="Unknown game_type silently falls back to orthodox instead of raising:"
-           " ActiveGame uses dict.get(..., GAME_TYPES['orthodox']) with no validation",
+    " ActiveGame uses dict.get(..., GAME_TYPES['orthodox']) with no validation",
     strict=True,
 )
 def test_unknown_game_type_raises():
@@ -29,7 +29,7 @@ def test_unknown_game_type_raises():
 
 @pytest.mark.xfail(
     reason="Lobbies created via POST /api/lobby with no subsequent WS connection persist "
-           "forever; no TTL implemented. See follow-up #1 in PLAN_lobby_browser.md.",
+    "forever; no TTL implemented. See follow-up #1 in PLAN_lobby_browser.md.",
     strict=True,
 )
 def test_lobby_created_without_ws_join_is_eventually_cleaned_up(client):

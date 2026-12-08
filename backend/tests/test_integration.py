@@ -1,10 +1,10 @@
 """End-to-end tests through the HTTP API using TestClient."""
 
 
-
 # ---------------------------------------------------------------------------
 # Happy path: create → move (over the WebSocket) → verify board changed
 # ---------------------------------------------------------------------------
+
 
 def test_happy_path_move_reflects_on_board(client, seated, ws_move):
     # Create lobby, seat both players, start a game
@@ -45,6 +45,7 @@ def test_happy_path_move_reflects_on_board(client, seated, ws_move):
 # Illegal move: pawn jumping three squares → rejected
 # ---------------------------------------------------------------------------
 
+
 def test_illegal_move_is_rejected(client, seated, ws_move):
     name = client.post("/api/lobby", params={"name": "illegal-lobby"}).json()["lobby"]
     white, _ = seated(name)
@@ -58,6 +59,7 @@ def test_illegal_move_is_rejected(client, seated, ws_move):
 # ---------------------------------------------------------------------------
 # Lobby browser: player / spectator counts via WebSocket
 # ---------------------------------------------------------------------------
+
 
 def test_lobby_list_players_count_reflects_ws_connections(client, ws_connect):
     client.post("/api/lobby", params={"name": "ws-count-lobby"})

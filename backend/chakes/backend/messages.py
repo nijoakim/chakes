@@ -12,10 +12,15 @@ class LobbyJoinedMessage(BaseModel):
 
 class AllLegalMovesMessage(BaseModel):
     """Background push of every piece's legal moves for board `version` of game `game_id`."""
+
     legal_moves: dict[str, list[list[int]]]
-    game_id: str  # versions restart at 0 per game, so clients need both to match a board
+    game_id: (
+        str  # versions restart at 0 per game, so clients need both to match a board
+    )
     version: int
-    winner: str | None = None  # excluded from wire when None, like GameStateMessage.winner
+    winner: str | None = (
+        None  # excluded from wire when None, like GameStateMessage.winner
+    )
 
 
 class GameStateMessage(BaseModel):
@@ -25,7 +30,9 @@ class GameStateMessage(BaseModel):
     piece_names: list[str] | None = None
     game_id: str
     version: int
-    winner: str | None = None  # excluded from wire when None (see ConnectionManager.broadcast)
+    winner: str | None = (
+        None  # excluded from wire when None (see ConnectionManager.broadcast)
+    )
     legal_moves: dict[str, list[list[int]]] | None = None  # excluded when None
     white_in_check: bool = False
     black_in_check: bool = False
@@ -45,13 +52,17 @@ class GameStateMessage(BaseModel):
         legal_moves = None
         winner = game.winner  # latched by ActiveGame.record_winner()
         if include_legal_moves:
-            all_moves, snapshot_winner = snapshot if snapshot is not None else game.snapshot()
+            all_moves, snapshot_winner = (
+                snapshot if snapshot is not None else game.snapshot()
+            )
             winner = winner_name(snapshot_winner) if snapshot_winner else game.winner
             legal_moves = serialize_legal_moves(all_moves)
         return cls(
             board=game.serialize_board(),
             cooldowns=game.serialize_cooldowns(),
-            max_cooldowns=game.serialize_max_cooldowns() if include_immutables else None,
+            max_cooldowns=game.serialize_max_cooldowns()
+            if include_immutables
+            else None,
             piece_names=game.serialize_piece_names() if include_immutables else None,
             game_id=str(game.id),
             version=game.version,

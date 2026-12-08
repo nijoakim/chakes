@@ -30,6 +30,7 @@ def _piece_at(name: str, xy: tuple[int, int]):
 # Move authorisation (WebSocket)
 # ---------------------------------------------------------------------------
 
+
 def test_ws_spectator_move_is_rejected(client, ws_connect, seated, ws_move):
     client.post("/api/lobby", params={"name": "auth"})
     white, black = seated("auth")
@@ -107,6 +108,7 @@ def test_ws_rejoin_with_same_token_keeps_seat_and_can_move(client, ws_connect, w
 # Move authorisation (service)
 # ---------------------------------------------------------------------------
 
+
 @pytest.mark.parametrize("color", ["spectator", "black"])
 def test_service_move_rejects_non_owner(color):
     lobbies = LobbyService()
@@ -114,7 +116,12 @@ def test_service_move_rejects_non_owner(color):
     lobbies.create("svc")
     game = svc.create_game("svc", GameDef())
     with pytest.raises(MoveNotAllowedError):
-        svc.move("svc", game.id, MoveRequest(src=Pos(x=4, y=1), dst=Pos(x=4, y=3)), color=color)
+        svc.move(
+            "svc",
+            game.id,
+            MoveRequest(src=Pos(x=4, y=1), dst=Pos(x=4, y=3)),
+            color=color,
+        )
     assert game.state.piece_at(EnginePos(4, 1)) is not None
 
 
@@ -132,6 +139,7 @@ def test_rest_move_endpoint_is_gone(client, lobby_with_game):
 # Lobby creation
 # ---------------------------------------------------------------------------
 
+
 def test_create_duplicate_name_returns_409_and_keeps_original(client, lobby_with_game):
     name, game_id = lobby_with_game
     original = api.lobbies.get(name)
@@ -144,15 +152,18 @@ def test_create_duplicate_name_returns_409_and_keeps_original(client, lobby_with
     assert client.get(f"/api/lobby/{name}").json()["game_id"] == game_id
 
 
-@pytest.mark.parametrize("bad", [
-    "x" * 41,
-    "a/b",
-    "<script>",
-    "semi;colon",
-    "   ",
-    " padded",
-    "tab\there",
-])
+@pytest.mark.parametrize(
+    "bad",
+    [
+        "x" * 41,
+        "a/b",
+        "<script>",
+        "semi;colon",
+        "   ",
+        " padded",
+        "tab\there",
+    ],
+)
 def test_create_invalid_name_is_rejected(client, bad):
     r = client.post("/api/lobby", params={"name": bad})
     assert r.status_code == 422
@@ -176,6 +187,7 @@ def test_create_random_name_avoids_existing_lobbies(client, monkeypatch):
 # ---------------------------------------------------------------------------
 # Reads are side-effect free; WS join still creates
 # ---------------------------------------------------------------------------
+
 
 def test_get_missing_lobby_returns_404_and_creates_nothing(client):
     r = client.get("/api/lobby/nope")

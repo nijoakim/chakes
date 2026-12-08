@@ -13,6 +13,7 @@ from chakes.backend.models import (
 # Lobby.assign_color
 # ---------------------------------------------------------------------------
 
+
 def test_assign_color_first_tokened_joiner_gets_white():
     lobby = Lobby("test")
     assert lobby.assign_color("token-a") == "white"
@@ -57,6 +58,7 @@ def test_assign_color_anonymous_does_not_block_tokened_joiner():
 # GameDef.get_piece_defs
 # ---------------------------------------------------------------------------
 
+
 def test_get_piece_defs_default_returns_standard_names():
     gd = GameDef()
     names = [pd.name for pd in gd.get_piece_defs()]
@@ -83,6 +85,7 @@ def test_get_piece_defs_non_overridden_pieces_keep_default_value():
 
 def test_get_piece_defs_with_state_uses_board_pieces():
     from chakes.engine.engine import Board
+
     state = Board.knighted_chess()
     gd = GameDef(game_type="knighted")
     names = [pd.name for pd in gd.get_piece_defs(state=state)]
@@ -92,6 +95,7 @@ def test_get_piece_defs_with_state_uses_board_pieces():
 
 def test_get_piece_defs_with_state_differs_from_orthodox():
     from chakes.engine.engine import Board
+
     orthodox_state = Board.orthodox()
     knighted_state = Board.knighted_chess()
     gd = GameDef()
@@ -103,6 +107,7 @@ def test_get_piece_defs_with_state_differs_from_orthodox():
 # ---------------------------------------------------------------------------
 # ActiveGame construction
 # ---------------------------------------------------------------------------
+
 
 @pytest.mark.parametrize("game_type", list(GAME_TYPES.keys()))
 def test_active_game_instantiates_for_all_game_types(game_type):
@@ -117,6 +122,7 @@ def test_active_game_upside_down_swaps_starting_ranks():
 
     def owner_at(game, x, y):
         from chakes.backend.models import Pos
+
         piece = game._get_piece(Pos(x=x, y=y))
         return piece.owner.name if piece else None
 
@@ -144,6 +150,7 @@ def test_active_game_cooldown_override_does_not_affect_other_pieces():
 # ---------------------------------------------------------------------------
 # ActiveGame winner caching (initial state)
 # ---------------------------------------------------------------------------
+
 
 def test_active_game_winner_starts_as_none():
     game = ActiveGame(GameDef())

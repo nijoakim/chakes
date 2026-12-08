@@ -11,30 +11,78 @@ if TYPE_CHECKING:
 
 from pydantic import BaseModel, Field, TypeAdapter
 
-from chakes.engine.engine import Board as GameState, Piece as EnginePiece, Pos as EnginePos, Player, piece_defs as engine_piece_defs
+from chakes.engine.engine import (
+    Board as GameState,
+    Piece as EnginePiece,
+    Pos as EnginePos,
+    Player,
+    piece_defs as engine_piece_defs,
+)
 
 GAME_TYPES: dict[str, tuple[str, Callable[[], GameState]]] = {
-    "orthodox":      ("Orthodox",      GameState.orthodox),
-    "chess960":      ("Chess 960",     GameState.chess960),
-    "berolina":      ("Berolina",      GameState.berolina_chess),
-    "anti_king":     ("Anti-King",     GameState.anti_king_chess),
-    "knighted":      ("Knighted",      GameState.knighted_chess),
+    "orthodox": ("Orthodox", GameState.orthodox),
+    "chess960": ("Chess 960", GameState.chess960),
+    "berolina": ("Berolina", GameState.berolina_chess),
+    "anti_king": ("Anti-King", GameState.anti_king_chess),
+    "knighted": ("Knighted", GameState.knighted_chess),
 }
 
 
 # --- Name generation ---
 
 _ADJECTIVES = [
-    "ardent", "bold", "calm", "deft", "eager", "fierce", "gentle", "hardy",
-    "iron", "jolly", "keen", "lofty", "merry", "noble", "odd", "proud",
-    "quick", "rustic", "sharp", "tidy", "unique", "vivid", "witty", "zesty",
+    "ardent",
+    "bold",
+    "calm",
+    "deft",
+    "eager",
+    "fierce",
+    "gentle",
+    "hardy",
+    "iron",
+    "jolly",
+    "keen",
+    "lofty",
+    "merry",
+    "noble",
+    "odd",
+    "proud",
+    "quick",
+    "rustic",
+    "sharp",
+    "tidy",
+    "unique",
+    "vivid",
+    "witty",
+    "zesty",
 ]
 
 _ANIMALS = [
-    "aardvark", "badger", "cobra", "donkey", "eagle", "falcon", "gecko",
-    "heron", "iguana", "jackal", "koala", "lemur", "moose", "newt",
-    "otter", "panda", "quail", "raven", "sloth", "tiger", "urchin",
-    "viper", "walrus", "yak", "zebra",
+    "aardvark",
+    "badger",
+    "cobra",
+    "donkey",
+    "eagle",
+    "falcon",
+    "gecko",
+    "heron",
+    "iguana",
+    "jackal",
+    "koala",
+    "lemur",
+    "moose",
+    "newt",
+    "otter",
+    "panda",
+    "quail",
+    "raven",
+    "sloth",
+    "tiger",
+    "urchin",
+    "viper",
+    "walrus",
+    "yak",
+    "zebra",
 ]
 
 
@@ -64,21 +112,25 @@ def validate_lobby_name(name: str) -> str | None:
 
 # --- Pydantic models (data transfer) ---
 
+
 class Pos(BaseModel):
     x: int
     y: int
 
+
 class MoveRequest(BaseModel):
-    src : Pos
-    dst : Pos
+    src: Pos
+    dst: Pos
     promotion: str | None = None
 
 
 # --- Incoming WebSocket message models ---
 
+
 class PingMessage(BaseModel):
     type: Literal["ping"]
     id: str
+
 
 class MoveMessage(BaseModel):
     type: Literal["move"]
@@ -88,10 +140,12 @@ class MoveMessage(BaseModel):
     promotion: str | None = None
     client_move_id: str | None = None
 
+
 class LegalMovesMessage(BaseModel):
     type: Literal["legal_moves"]
     game_id: uuid.UUID
     pos: Pos
+
 
 IncomingMessage = Annotated[
     PingMessage | MoveMessage | LegalMovesMessage,
@@ -118,7 +172,9 @@ _DEFAULT_PIECE_NAMES = ["Pawn", "Rook", "Knight", "Bishop", "Queen", "King"]
 
 
 class GameDef(BaseModel):
-    piece_defs: list[str] | None = None  # piece names to include; None = orthodox default
+    piece_defs: list[str] | None = (
+        None  # piece names to include; None = orthodox default
+    )
     cooldowns: dict[str, float] | None = None  # per-piece-type cooldown override
     game_type: str = "orthodox"
     upside_down: bool = False
@@ -160,14 +216,18 @@ def winner_name(winner: Player) -> str:
     return "white" if winner == Player.WHITE else "black"
 
 
-def serialize_legal_moves(all_moves: dict[EnginePos, set[EnginePos]]) -> dict[str, list[list[int]]]:
+def serialize_legal_moves(
+    all_moves: dict[EnginePos, set[EnginePos]],
+) -> dict[str, list[list[int]]]:
     return {
         f"{src.x},{src.y}": sorted([p.x, p.y] for p in dests)
         for src, dests in all_moves.items()
     }
 
 
-def _winner_from(board: GameState, all_moves: dict[EnginePos, set[EnginePos]]) -> Player | None:
+def _winner_from(
+    board: GameState, all_moves: dict[EnginePos, set[EnginePos]]
+) -> Player | None:
     for player in (Player.WHITE, Player.BLACK):
         player_dests: set[EnginePos] = set()
         for src, dests in all_moves.items():
@@ -181,7 +241,9 @@ def _winner_from(board: GameState, all_moves: dict[EnginePos, set[EnginePos]]) -
     return None
 
 
-def compute_snapshot(board: GameState) -> tuple[dict[EnginePos, set[EnginePos]], Player | None]:
+def compute_snapshot(
+    board: GameState,
+) -> tuple[dict[EnginePos, set[EnginePos]], Player | None]:
     """All legal moves plus the winner they imply. Reads only `board`."""
     all_moves = board.all_legal_moves()
     return all_moves, _winner_from(board, all_moves)
@@ -217,8 +279,12 @@ class ActiveGame:
     def serialize_board(self) -> list[list[dict[str, str] | None]]:
         return [
             [
-                {"name": p.name, "owner": "white" if p.owner.name == "WHITE" else "black"}
-                if (p := self._get_piece(Pos(x=c, y=r))) else None
+                {
+                    "name": p.name,
+                    "owner": "white" if p.owner.name == "WHITE" else "black",
+                }
+                if (p := self._get_piece(Pos(x=c, y=r)))
+                else None
                 for c in range(self.state.size_x)
             ]
             for r in range(self.state.size_y)
@@ -228,11 +294,16 @@ class ActiveGame:
         return [pd.name for pd in self.game_def.get_piece_defs(self.state)]
 
     def serialize_max_cooldowns(self) -> dict[str, float]:
-        return {pd.name: float(pd.value) for pd in self.game_def.get_piece_defs(self.state)}
+        return {
+            pd.name: float(pd.value) for pd in self.game_def.get_piece_defs(self.state)
+        }
 
     def serialize_cooldowns(self) -> list[list[float]]:
         return [
-            [p.get_cooldown() if (p := self._get_piece(Pos(x=c, y=r))) else 0.0 for c in range(self.state.size_x)]
+            [
+                p.get_cooldown() if (p := self._get_piece(Pos(x=c, y=r))) else 0.0
+                for c in range(self.state.size_x)
+            ]
             for r in range(self.state.size_y)
         ]
 
@@ -268,12 +339,14 @@ class ActiveGame:
                 pos = Pos(x=c, y=r)
                 p = self._get_piece(pos)
                 if p:
-                    pieces.append(Piece(
-                        name=p.name,
-                        owner="white" if p.owner.name == "WHITE" else "black",
-                        pos=pos,
-                        cooldown=p.get_cooldown(),
-                    ))
+                    pieces.append(
+                        Piece(
+                            name=p.name,
+                            owner="white" if p.owner.name == "WHITE" else "black",
+                            pos=pos,
+                            cooldown=p.get_cooldown(),
+                        )
+                    )
         return Game(
             id=self.id,
             piece_defs=self.game_def.get_piece_defs(),
@@ -311,6 +384,7 @@ class Lobby:
 
 # --- Lobby summary (for list endpoint) ---
 
+
 class PieceCooldown(BaseModel):
     name: str
     cooldown: float
@@ -332,7 +406,9 @@ class LobbySummary(BaseModel):
     settings: GameSettingsSummary | None
 
 
-def summarize(lobby: Lobby, connections: ConnectionManager, server_name: str) -> LobbySummary:
+def summarize(
+    lobby: Lobby, connections: ConnectionManager, server_name: str
+) -> LobbySummary:
     game = lobby.game
     if game is None:
         state: Literal["waiting", "in_progress", "ended"] = "waiting"
@@ -341,9 +417,7 @@ def summarize(lobby: Lobby, connections: ConnectionManager, server_name: str) ->
     else:
         state = "ended"
 
-    players = sum(
-        1 for c in lobby._token_colors.values() if c in ("white", "black")
-    )
+    players = sum(1 for c in lobby._token_colors.values() if c in ("white", "black"))
     total = connections.connection_count(lobby.name)
     spectators = max(0, total - players)
 

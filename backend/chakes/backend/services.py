@@ -150,10 +150,14 @@ class ChakesService:
             raise ValueError("Game not found")
         return lobby.game
 
-    def get_legal_moves(self, lobby_name: str, game_id: uuid.UUID, pos: Pos) -> list[list[int]]:
+    def get_legal_moves(
+        self, lobby_name: str, game_id: uuid.UUID, pos: Pos
+    ) -> list[list[int]]:
         return self.get_game(lobby_name, game_id).get_legal_moves(pos)
 
-    def move(self, lobby_name: str, game_id: uuid.UUID, move: MoveRequest, *, color: str) -> ActiveGame | None:
+    def move(
+        self, lobby_name: str, game_id: uuid.UUID, move: MoveRequest, *, color: str
+    ) -> ActiveGame | None:
         """Validate and apply a move on behalf of a connection seated as `color`,
         bumping the game version on success.
 
@@ -167,9 +171,15 @@ class ChakesService:
         game = self.get_game(lobby_name, game_id)
         piece = game.state.piece_at(EnginePos(move.src.x, move.src.y))
         if piece is not None and piece.owner != _COLOR_PLAYERS.get(color):
-            raise MoveNotAllowedError(f"{color} may not move {piece.owner.name.lower()}'s piece")
+            raise MoveNotAllowedError(
+                f"{color} may not move {piece.owner.name.lower()}'s piece"
+            )
         try:
-            game.state.move_piece(EnginePos(move.src.x, move.src.y), EnginePos(move.dst.x, move.dst.y), info=move.promotion or '')
+            game.state.move_piece(
+                EnginePos(move.src.x, move.src.y),
+                EnginePos(move.dst.x, move.dst.y),
+                info=move.promotion or "",
+            )
         except ValueError:
             return None
         game.bump_version()
