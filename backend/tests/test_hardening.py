@@ -16,7 +16,8 @@ E7, E5 = (4, 6), (4, 4)
 
 
 def _start_game(client: Any, name: str) -> str:
-    game_id: str = client.post(f"/api/lobby/{name}/game").json()["game_id"]
+    r = client.post(f"/api/lobby/{name}/game", params={"token": "tok-white"})
+    game_id: str = r.json()["game_id"]
     return game_id
 
 
@@ -202,13 +203,16 @@ def test_game_create_on_missing_lobby_returns_404(client):
     assert api.lobbies.get("nope") is None
 
 
-def test_legal_moves_on_missing_lobby_returns_404(client):
-    r = client.get(
-        "/api/lobby/nope/game/00000000-0000-0000-0000-000000000000/legal-moves",
-        params={"r": 1, "c": 4},
-    )
-    assert r.status_code == 404
-    assert api.lobbies.get("nope") is None
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/initial-board",
+        "/api/lobby/x/game/00000000-0000-0000-0000-000000000000/legal-moves?r=1&c=4",
+    ],
+)
+def test_removed_rest_endpoints_are_gone(client, path):
+    client.post("/api/lobby", params={"name": "x"})
+    assert client.get(path).status_code == 404
 
 
 def test_ws_join_to_new_name_creates_lobby(client, ws_connect):

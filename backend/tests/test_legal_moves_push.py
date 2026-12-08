@@ -173,25 +173,6 @@ def test_checkmate_winner_arrives_on_legal_moves_push(
     assert entry["state"] == "ended"
 
 
-def test_rest_legal_moves_reports_version_after_move(
-    client, ws_connect, lobby_with_game
-):
-    # Moves go over the WebSocket only (the sender's seat must be known); the
-    # REST legal-moves read still reports the board version it answers for.
-    name, game_id = lobby_with_game
-    ws, _ = _join(ws_connect, name)
-
-    _ws_move(ws, game_id, (4, 1), (4, 3))
-    assert ws.receive_json()["ok"] is True
-    assert ws.receive_json()["version"] == 1  # board
-    assert "4,3" in ws.receive_json()["legal_moves"]  # legal-moves push
-
-    r = client.get(
-        f"/api/lobby/{name}/game/{game_id}/legal-moves", params={"r": 3, "c": 4}
-    )
-    assert r.json() == {"version": 1, "moves": [[4, 4]]}
-
-
 # ---------------------------------------------------------------------------
 # Background task, driven directly (deterministic: tasks are awaited)
 # ---------------------------------------------------------------------------
@@ -221,6 +202,52 @@ async def test_handle_move_returns_before_snapshot_finishes(monkeypatch):
     assert not api._background_tasks
     assert ws.sent[2]["version"] == 1
     assert "legal_moves" in ws.sent[2]
+
+
+async def test_burst_of_moves_is_coalesced_into_one_rerun(monkeypatch):
+    ws, game = _setup_lobby()
+    release = threading.Event()
+    calls: list[int] = []
+
+    def gated(board):
+        calls.append(len(calls))
+        if len(calls) == 1:
+            release.wait(timeout=5)
+        return compute_snapshot(board)
+
+    monkeypatch.setattr(api, "compute_snapshot", gated)
+    for src, dst in [((4, 1), (4, 3)), ((3, 1), (3, 3)), ((6, 0), (5, 2))]:
+        await api._handle_move(
+            cast(WebSocket, ws), "room", "white", _move_msg(game.id, src, dst)
+        )
+    assert game.version == 3
+    assert len(api._background_tasks) == 1  # one pusher, no task per move
+
+    release.set()
+    await api.drain_background_tasks()
+
+    assert len(calls) == 2  # the in-flight run (stale) + one re-run
+    pushes = [m for m in ws.sent if "legal_moves" in m and "board" not in m]
+    assert [p["version"] for p in pushes] == [3]  # stale result not broadcast
+    assert "5,2" in pushes[0]["legal_moves"]
+    assert not api._pushes_in_flight
+
+
+async def test_pusher_stops_rerunning_when_lobby_has_new_game(monkeypatch):
+    ws, game = _setup_lobby()
+    calls: list[int] = []
+
+    def replaced(board):
+        calls.append(1)
+        api._pushes_in_flight[game] = True  # a move landed meanwhile
+        api.chakes.create_game("room", GameDef())
+        return compute_snapshot(board)
+
+    monkeypatch.setattr(api, "compute_snapshot", replaced)
+    api._schedule_legal_moves_push("room", game)
+    await api.drain_background_tasks()
+    assert calls == [1]
+    assert ws.sent == []
 
 
 async def test_superseded_snapshot_is_dropped(monkeypatch):

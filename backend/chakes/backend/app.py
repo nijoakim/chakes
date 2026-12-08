@@ -1,13 +1,62 @@
+import asyncio
+import contextlib
+import logging
+import math
+from collections.abc import AsyncIterator
 from pathlib import Path
+from typing import Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.responses import FileResponse
 
-from chakes.backend.api import router
+from chakes.backend.api import router, run_lobby_sweeper
+from chakes.backend.server_identity import SERVER_NAME
 
-app = FastAPI()
+# A no-op if logging is already configured (e.g. by the test runner).
+logging.basicConfig(level=logging.INFO, format="%(levelname)s:%(name)s: %(message)s")
+logging.getLogger(__name__).info("Server name: %s", SERVER_NAME)
+
+
+@contextlib.asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    sweeper = asyncio.create_task(run_lobby_sweeper())
+    try:
+        yield
+    finally:
+        sweeper.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await sweeper
+
+
+app = FastAPI(lifespan=lifespan)
 app.include_router(router)
+
+
+def _json_safe(value: Any) -> Any:
+    """Replace non-finite floats (not representable in JSON) with their repr."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return repr(value)
+    if isinstance(value, dict):
+        return {k: _json_safe(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_json_safe(v) for v in value]
+    return value
+
+
+@app.exception_handler(RequestValidationError)
+async def _request_validation_error(
+    request: Request, exc: RequestValidationError
+) -> JSONResponse:
+    # Same body as FastAPI's default handler, but a rejected NaN / Infinity
+    # echoed back in the error would otherwise make the 422 itself a 500.
+    return JSONResponse(
+        status_code=422,
+        content={"detail": _json_safe(jsonable_encoder(exc.errors()))},
+    )
 
 
 def mount_frontend(app: FastAPI, static_dir: Path) -> None:

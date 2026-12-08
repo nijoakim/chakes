@@ -16,6 +16,27 @@ def reset_singletons():
     api.connections._connections.clear()
 
 
+class FakeClock:
+    """Stands in for LobbyService.clock: time only moves when advanced."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
+@pytest.fixture()
+def clock(monkeypatch):
+    """Drive lobby expiry by hand: `clock.advance(seconds)`."""
+    fake = FakeClock()
+    monkeypatch.setattr(api.lobbies, "clock", fake)
+    return fake
+
+
 @pytest.fixture()
 def client():
     with TestClient(app) as c:
@@ -26,7 +47,10 @@ def client():
 def lobby_with_game(client):
     r = client.post("/api/lobby", params={"name": "test-lobby"})
     name = r.json()["lobby"]
-    r = client.post(f"/api/lobby/{name}/game")
+    # Only a seated player may start a game; reserve white for "tok-white"
+    # (the token the white player of the `seated` fixture uses).
+    api.lobbies[name].assign_color("tok-white")
+    r = client.post(f"/api/lobby/{name}/game", params={"token": "tok-white"})
     game_id = r.json()["game_id"]
     return name, game_id
 

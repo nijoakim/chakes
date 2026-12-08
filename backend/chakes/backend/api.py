@@ -1,7 +1,7 @@
 import asyncio
+import contextlib
 import json
 import logging
-import uuid
 from collections.abc import Coroutine
 from copy import deepcopy
 from typing import Any
@@ -18,8 +18,6 @@ from chakes.backend.models import (
     ActiveGame,
     GameDef,
     MoveRequest,
-    Pos,
-    _DEFAULT_PIECE_NAMES,
     GAME_TYPES,
     INCOMING_ADAPTER,
     IncomingMessage,
@@ -27,18 +25,23 @@ from chakes.backend.models import (
     MoveMessage,
     LegalMovesMessage,
     compute_snapshot,
+    game_type_piece_names,
+    new_board,
+    serialize_board,
     serialize_legal_moves,
     summarize,
+    validate_lobby_name,
 )
-from chakes.engine.engine import Pos as EnginePos, piece_defs as engine_piece_defs
+from chakes.engine.engine import piece_defs as engine_piece_defs
 from chakes.backend.server_identity import SERVER_NAME
 from chakes.backend.services import (
     ChakesService,
     ConnectionManager,
     InvalidLobbyNameError,
+    JoinResult,
     LobbyExistsError,
     LobbyService,
-    MoveNotAllowedError,
+    MoveRejectedError,
 )
 from chakes.backend.catalog import game_types_payload, piece_guide
 
@@ -49,8 +52,6 @@ connections = ConnectionManager()
 chakes = ChakesService(lobbies)
 
 logger = logging.getLogger(__name__)
-
-print(f"Server name: {SERVER_NAME}")
 
 # Strong references to in-flight background tasks: the event loop only keeps
 # weak ones, so an unreferenced task can be garbage-collected mid-flight.
@@ -64,10 +65,60 @@ def _spawn(coro: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
     return task
 
 
+# How often expired lobbies are swept in the background (they are also swept
+# lazily whenever lobbies are listed, created or joined).
+LOBBY_SWEEP_INTERVAL = 30.0
+
+
+async def run_lobby_sweeper(interval: float = LOBBY_SWEEP_INTERVAL) -> None:
+    """Sweep expired lobbies forever; started by the app's lifespan."""
+    while True:
+        await asyncio.sleep(interval)
+        try:
+            lobbies.sweep()
+        except Exception:
+            logger.exception("Lobby sweep failed")
+
+
 async def drain_background_tasks() -> None:
     """Await all in-flight background tasks. For tests."""
     while _background_tasks:
         await asyncio.gather(*_background_tasks, return_exceptions=True)
+
+
+# Games with a legal-moves push in flight -> whether moves were applied since
+# it took its board copy ("dirty"). At most one computation runs per game.
+_pushes_in_flight: dict[ActiveGame, bool] = {}
+
+
+def _schedule_legal_moves_push(lobby_name: str, game: ActiveGame) -> None:
+    """Make sure a legal-moves push for the game's current board will happen.
+
+    Coalesces: while a computation is in flight, further moves only mark the
+    game dirty, and the in-flight pusher runs once more when it finishes
+    (its own result being stale by then, only a newly found winner from it
+    is sent; see _push_legal_moves). So a burst of moves costs at most two
+    computations instead of one per move.
+    """
+    if game in _pushes_in_flight:
+        _pushes_in_flight[game] = True
+        return
+    _pushes_in_flight[game] = False
+    _spawn(_legal_moves_pusher(lobby_name, game))
+
+
+async def _legal_moves_pusher(lobby_name: str, game: ActiveGame) -> None:
+    try:
+        while True:
+            _pushes_in_flight[game] = False
+            await _push_legal_moves(lobby_name, game)
+            if not _pushes_in_flight[game]:
+                return
+            lobby = lobbies.get(lobby_name)
+            if lobby is None or lobby.game is not game:
+                return
+    finally:
+        del _pushes_in_flight[game]
 
 
 async def _push_legal_moves(lobby_name: str, game: ActiveGame) -> None:
@@ -147,19 +198,14 @@ def game_types_list() -> dict[str, Any]:
     return game_types_payload(GAME_TYPES)
 
 
+def _known_game_type(game_type: str | None) -> str:
+    """The requested game type for read-only catalogue endpoints, orthodox if absent or unknown."""
+    return game_type if game_type in GAME_TYPES else "orthodox"
+
+
 @router.get("/piece-defs")
 def piece_defs_list(game_type: str | None = None) -> dict[str, Any]:
-    if game_type and game_type in GAME_TYPES:
-        factory = GAME_TYPES[game_type][1]
-        state = factory()
-        seen: set[str] = set()
-        names: list[str] = []
-        for piece in state.all_pieces():
-            if piece.name not in seen:
-                seen.add(piece.name)
-                names.append(piece.name)
-    else:
-        names = _DEFAULT_PIECE_NAMES
+    names = game_type_piece_names(_known_game_type(game_type))
     return {
         "pieces": [
             {"name": n, "default_cooldown": engine_piece_defs[n][0]} for n in names
@@ -167,29 +213,11 @@ def piece_defs_list(game_type: str | None = None) -> dict[str, Any]:
     }
 
 
-@router.get("/initial-board")
-def initial_board(game_type: str | None = None) -> dict[str, Any]:
-    factory = GAME_TYPES.get(game_type or "orthodox", GAME_TYPES["orthodox"])[1]
-    state = factory()
-    board = [
-        [
-            {"name": p.name, "owner": "white" if p.owner.name == "WHITE" else "black"}
-            if (p := state.piece_at(EnginePos(c, r)))
-            else None
-            for c in range(state.size_x)
-        ]
-        for r in range(state.size_y)
-    ]
-    return {"board": board, "size_x": state.size_x, "size_y": state.size_y}
-
-
 @router.get("/lobby")
 def lobby_list() -> dict[str, Any]:
     return {
         "server_name": SERVER_NAME,
-        "lobbies": [
-            summarize(lob, connections, SERVER_NAME) for lob in lobbies.values()
-        ],
+        "lobbies": [summarize(lob, SERVER_NAME) for lob in lobbies.values()],
     }
 
 
@@ -212,6 +240,7 @@ def _lobby_not_found(name: str) -> HTTPException:
 
 @router.get("/lobby/{name}")
 def lobby_get(name: str) -> dict[str, str | None]:
+    lobbies.sweep()
     lobby = lobbies.get(name)
     if lobby is None:
         raise _lobby_not_found(name)
@@ -220,22 +249,22 @@ def lobby_get(name: str) -> dict[str, str | None]:
 
 
 @router.post("/lobby/{name}/game")
-async def game_create(name: str, game_def: GameDef | None = None) -> dict[str, str]:
-    try:
-        game = chakes.create_game(name, game_def or GameDef())
-    except KeyError as e:
-        raise _lobby_not_found(name) from e
+async def game_create(
+    name: str, token: str | None = None, game_def: GameDef | None = None
+) -> dict[str, str]:
+    """Start (or restart) the lobby's game. Only a seated player may do this:
+    `token` must hold the white or black seat."""
+    lobbies.sweep()
+    lobby = lobbies.get(name)
+    if lobby is None:
+        raise _lobby_not_found(name)
+    if not lobby.is_seated(token):
+        raise HTTPException(
+            status_code=403, detail="Only seated players can start a game."
+        )
+    game = chakes.create_game(name, game_def or GameDef())
     await connections.broadcast(name, GameStateMessage.from_active_game(game))
     return {"game_id": str(game.id)}
-
-
-@router.get("/lobby/{name}/game/{game_id}/legal-moves")
-def game_legal_moves(name: str, game_id: uuid.UUID, r: int, c: int) -> dict[str, Any]:
-    try:
-        game = chakes.get_game(name, game_id)
-    except ValueError as e:
-        raise HTTPException(status_code=404, detail="Game not found.") from e
-    return {"version": game.version, "moves": game.get_legal_moves(Pos(x=c, y=r))}
 
 
 # Moves are only accepted over the lobby WebSocket, where the sender's seat
@@ -251,12 +280,12 @@ async def _handle_move(ws: WebSocket, lobby: str, color: str, msg: MoveMessage) 
     client_move_id = msg.client_move_id
     try:
         game = chakes.move(lobby, msg.game_id, move, color=color)
-    except MoveNotAllowedError:
+    except MoveRejectedError as e:
         await ws.send_json(
             {
                 "type": "move_result",
                 "ok": False,
-                "error": "not_your_piece",
+                "error": e.code,
                 "client_move_id": client_move_id,
             }
         )
@@ -293,7 +322,7 @@ async def _handle_move(ws: WebSocket, lobby: str, color: str, msg: MoveMessage) 
         )
         # Legal moves + winner detection are slow; compute them in the
         # background so this socket's receive loop is free right away.
-        _spawn(_push_legal_moves(lobby, game))
+        _schedule_legal_moves_push(lobby, game)
 
 
 async def _handle_legal_moves(
@@ -323,16 +352,53 @@ async def _handle_legal_moves(
     )
 
 
+# Close code for a join the server refuses outright (e.g. an invalid lobby
+# name). Clients treat 4000-4999 as terminal and do not reconnect.
+WS_CLOSE_INVALID_LOBBY = 4400
+
+
+async def _receive_text(ws: WebSocket) -> str | None:
+    """Next text frame, or None for a binary frame (which clients must not send).
+
+    Raises WebSocketDisconnect when the client goes away.
+    """
+    message = await ws.receive()
+    if message["type"] == "websocket.disconnect":
+        raise WebSocketDisconnect(message.get("code", 1000), message.get("reason"))
+    text = message.get("text")
+    return text if isinstance(text, str) else None
+
+
 @router.websocket("/lobby/{name}/ws")
 async def lobby_ws(name: str, ws: WebSocket, token: str | None = None) -> None:
+    if (problem := validate_lobby_name(name)) is not None:
+        # Accept first so the browser sees our close code and reason instead
+        # of a generic handshake failure. No lobby is created.
+        await ws.accept()
+        await ws.close(code=WS_CLOSE_INVALID_LOBBY, reason=problem)
+        return
     await connections.accept(ws, name)
-    join = chakes.player_join(name, token)
-    await connections.send_to(ws, LobbyJoinedMessage(color=join.color))
-    if join.game is not None:
-        await connections.send_to(ws, GameStateMessage.from_active_game(join.game))
+    # Everything after registration runs under try/finally: whatever ends the
+    # connection (disconnect, a failed send, a bug), it must be unregistered,
+    # or the lobby would count it forever and never be cleaned up.
+    join: JoinResult | None = None
     try:
+        join = chakes.player_join(name, token)
+        await connections.send_to(ws, LobbyJoinedMessage(color=join.color))
+        if join.game is not None:
+            await connections.send_to(ws, GameStateMessage.from_active_game(join.game))
         while True:
-            msg = await _parse_incoming(ws, await ws.receive_text())
+            raw = await _receive_text(ws)
+            if raw is None:
+                await ws.send_json(
+                    {
+                        "type": "error",
+                        "error": "invalid_message",
+                        "detail": "Binary frames are not supported; send JSON text.",
+                    }
+                )
+                continue
+            msg = await _parse_incoming(ws, raw)
             if msg is None:
                 continue
             match msg:
@@ -343,26 +409,27 @@ async def lobby_ws(name: str, ws: WebSocket, token: str | None = None) -> None:
                 case LegalMovesMessage():
                     await _handle_legal_moves(ws, name, msg)
     except WebSocketDisconnect:
+        pass
+    except Exception:
+        if connections.is_registered(ws, name):
+            logger.exception("WebSocket handler for lobby %r failed", name)
+        else:  # dropped by a failed broadcast; the error is just the aftermath
+            logger.info("Dropped connection to lobby %r ended", name)
+        with contextlib.suppress(Exception):
+            await ws.close(code=1011)  # internal error; the client may reconnect
+    finally:
         connections.disconnect(ws, name)
-        if connections.connection_count(name) == 0:
-            lobbies.remove(name)
-            print(f"Destroyed lobby: {name}")
+        if join is not None:
+            chakes.player_leave(join)
 
 
 # --- Game-setup catalogue (read-only) ---
 
 
-def _game_type_piece_names(game_type: str | None) -> list[str]:
-    if game_type and game_type in GAME_TYPES:
-        state = GAME_TYPES[game_type][1]()
-        return sorted({piece.name for piece in state.all_pieces()})
-    return list(_DEFAULT_PIECE_NAMES)
-
-
 @router.get("/piece-guide")
 def piece_guide_list(game_type: str | None = None) -> dict[str, Any]:
     """Movement diagrams and rule notes for each piece of a game type."""
-    return piece_guide(_game_type_piece_names(game_type))
+    return piece_guide(list(game_type_piece_names(_known_game_type(game_type))))
 
 
 @router.get("/setup-preview")
@@ -370,16 +437,9 @@ def setup_preview(
     game_type: str | None = None, upside_down: bool = False
 ) -> dict[str, Any]:
     """Starting position as the game will be created, including the upside-down option."""
-    state = GAME_TYPES.get(game_type or "orthodox", GAME_TYPES["orthodox"])[1]()
-    if upside_down:
-        state.upside_down()
-    board = [
-        [
-            {"name": p.name, "owner": "white" if p.owner.name == "WHITE" else "black"}
-            if (p := state.piece_at(EnginePos(c, r)))
-            else None
-            for c in range(state.size_x)
-        ]
-        for r in range(state.size_y)
-    ]
-    return {"board": board, "size_x": state.size_x, "size_y": state.size_y}
+    state = new_board(_known_game_type(game_type), upside_down)
+    return {
+        "board": serialize_board(state),
+        "size_x": state.size_x,
+        "size_y": state.size_y,
+    }
