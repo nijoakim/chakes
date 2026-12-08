@@ -86,6 +86,41 @@ async def drain_background_tasks() -> None:
         await asyncio.gather(*_background_tasks, return_exceptions=True)
 
 
+# Games with a legal-moves push in flight -> whether moves were applied since
+# it took its board copy ("dirty"). At most one computation runs per game.
+_pushes_in_flight: dict[ActiveGame, bool] = {}
+
+
+def _schedule_legal_moves_push(lobby_name: str, game: ActiveGame) -> None:
+    """Make sure a legal-moves push for the game's current board will happen.
+
+    Coalesces: while a computation is in flight, further moves only mark the
+    game dirty, and the in-flight pusher runs once more when it finishes
+    (its own result being stale by then, only a newly found winner from it
+    is sent; see _push_legal_moves). So a burst of moves costs at most two
+    computations instead of one per move.
+    """
+    if game in _pushes_in_flight:
+        _pushes_in_flight[game] = True
+        return
+    _pushes_in_flight[game] = False
+    _spawn(_legal_moves_pusher(lobby_name, game))
+
+
+async def _legal_moves_pusher(lobby_name: str, game: ActiveGame) -> None:
+    try:
+        while True:
+            _pushes_in_flight[game] = False
+            await _push_legal_moves(lobby_name, game)
+            if not _pushes_in_flight[game]:
+                return
+            lobby = lobbies.get(lobby_name)
+            if lobby is None or lobby.game is not game:
+                return
+    finally:
+        del _pushes_in_flight[game]
+
+
 async def _push_legal_moves(lobby_name: str, game: ActiveGame) -> None:
     """Compute all legal moves off the event loop and broadcast them if still current.
 
@@ -287,7 +322,7 @@ async def _handle_move(ws: WebSocket, lobby: str, color: str, msg: MoveMessage) 
         )
         # Legal moves + winner detection are slow; compute them in the
         # background so this socket's receive loop is free right away.
-        _spawn(_push_legal_moves(lobby, game))
+        _schedule_legal_moves_push(lobby, game)
 
 
 async def _handle_legal_moves(
