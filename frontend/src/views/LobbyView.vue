@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
+import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import { useCatalogStore } from '@/stores/catalog'
 import { useGameStore } from '@/stores/game'
@@ -33,7 +34,9 @@ const latencyHiding = computed({
 })
 
 const lastSettings = shallowRef<GameSettings | undefined>(undefined)
-const lobbyUrl = computed(() => `${window.location.origin}/lobby/${encodeURIComponent(props.name)}`)
+const router = useRouter()
+// Encoded by the router itself, so the link round-trips to the same `name` param.
+const lobbyUrl = computed(() => new URL(router.resolve({ name: 'lobby', params: { name: props.name } }).href, window.location.origin).href)
 
 onMounted(async () => {
   game.connect(props.name)
@@ -80,6 +83,14 @@ async function startGame(settings: GameSettings): Promise<void> {
 function onStartGame(settings: GameSettings) {
   return hostAction(() => startGame(settings))
 }
+
+// Navigating from one lobby straight to another (e.g. browser history) reuses
+// this component: switch lobbies rather than staying connected to the old one.
+watch(() => props.name, (name) => {
+  lastSettings.value = undefined
+  startError.value = ''
+  game.connect(name)
+})
 
 /**
  * The settings of the game just played. Known locally if this page started it;

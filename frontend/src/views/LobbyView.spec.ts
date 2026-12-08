@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { defineComponent, h } from 'vue'
 import LobbyView from './LobbyView.vue'
 import { MockWebSocket } from '@/services/__tests__/mockWebSocket'
+import { router } from '@/router'
 import type { GameSettings } from '@/chakes/types'
 
 const SETTINGS: GameSettings = { gameType: 'orthodox', cooldowns: { King: 3 }, upsideDown: false }
@@ -52,9 +53,11 @@ describe('LobbyView starting games', () => {
     })
     vi.stubGlobal('fetch', fetchMock)
     setActivePinia(createPinia())
+    await router.push({ name: 'lobby', params: { name: 'my lobby' } })
     wrapper = mount(LobbyView, {
       props: { name: 'my lobby' },
       global: {
+        plugins: [router],
         stubs: {
           GameSetup: GameSetupStub,
           ChakesBoard: true,
@@ -151,5 +154,26 @@ describe('LobbyView starting games', () => {
     ws.serverClose(4400, 'Invalid lobby name.')
     await flushPromises()
     expect(wrapper.get('.conn-notice').text()).toContain('Disconnected: Invalid lobby name.')
+  })
+
+  it('switches lobbies when the route param changes', async () => {
+    await wrapper.setProps({ name: 'other.lobby' })
+    expect(MockWebSocket.last).not.toBe(ws)
+    expect(MockWebSocket.last.url).toMatch(/\/api\/lobby\/other\.lobby\/ws\?/)
+    expect(ws.closedByClient).not.toBeNull()
+  })
+})
+
+describe('lobby links', () => {
+  it('round-trip names through the router', async () => {
+    for (const name of ['my lobby', 'v1.2', 'x-y_z.', '...', 'Ünï cødé']) {
+      const href = router.resolve({ name: 'lobby', params: { name } }).href
+      expect(href.startsWith('/lobby/')).toBe(true)
+      const url = new URL(href, 'https://chakes.example')
+      // What the browser would load from a shared link:
+      const back = router.resolve(url.pathname)
+      expect(back.name).toBe('lobby')
+      expect(back.params.name).toBe(name)
+    }
   })
 })
