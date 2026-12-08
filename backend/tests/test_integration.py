@@ -110,6 +110,12 @@ def test_lobby_list_state_ended_after_checkmate(client, seated, ws_move):
     ]:
         assert ws_move(ws, game_id, src, dst)["ok"] is True
 
+    # The winner is found by a background legal-moves computation; wait for
+    # its push (which carries the winner) before asking for the summary.
+    while "winner" not in (msg := black.receive_json()):
+        pass
+    assert msg["winner"] == "black"
+
     r = client.get("/api/lobby")
     entry = next(e for e in r.json()["lobbies"] if e["name"] == name)
     assert entry["state"] == "ended"
