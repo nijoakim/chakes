@@ -6,7 +6,8 @@ export interface GameSocketEvents {
   board: Board
   cooldowns: Cooldowns
   maxCooldowns: Record<string, number>
-  pieceNames: string[]
+  /** The server's ordered promotion options for the game in this state message. */
+  promotionPieces: string[]
   role: Role
   gameId: string
   winner: Winner | null
@@ -54,7 +55,8 @@ type Listener<E extends keyof GameSocketEvents> = (payload: GameSocketEvents[E])
 //  - untyped pushes, told apart by their fields (None-valued fields are omitted):
 //      lobby joined:   {color: 'white' | 'black' | 'spectator'}
 //      game state:     {board, cooldowns, game_id, version, white_in_check, ...,
-//                       max_cooldowns?, piece_names?, winner?, legal_moves?}
+//                       max_cooldowns?, piece_names?, promotion_pieces?,
+//                       winner?, legal_moves?}
 //      all legal moves: {legal_moves, game_id, version, winner?}  (pushed after a move)
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type Incoming = Record<string, any>
@@ -160,11 +162,13 @@ export class GameSocket {
 
   // Emission order matters to listeners: 'gameId' resets per-game state, so it
   // runs before 'winner' and before the legal moves / version emitted after.
+  // Per-game metadata (max cooldowns, promotion pieces) comes *before* 'gameId';
+  // listeners that reset per game must hold it until the id is known.
   private handleGameState(data: Incoming): void {
     this.emit('board', data.board)
     this.emit('cooldowns', data.cooldowns)
     if ('max_cooldowns' in data) this.emit('maxCooldowns', data.max_cooldowns)
-    if ('piece_names' in data) this.emit('pieceNames', data.piece_names)
+    if (Array.isArray(data.promotion_pieces)) this.emit('promotionPieces', data.promotion_pieces.map(String))
     this.emit('gameId', data.game_id)
     // `winner` is omitted until decided; present means the game is over.
     if ('winner' in data) this.emit('winner', parseWinner(data.winner))

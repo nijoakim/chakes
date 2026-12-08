@@ -6,7 +6,6 @@ import { RttMonitor } from '@/services/rtt'
 import type { Board, Color, Role, Winner } from '@/services/types'
 import type { SideFlags } from '@/chakes/types'
 import { squareKey, type Square } from '@/chakes/square'
-import { promotablePieces } from '@/chakes/promotion'
 import { decideLeftClick, decideRightClick, type ClickAction, type ClickState } from '@/chakes/input'
 import { useCooldownClock } from '@/composables/useCooldownClock'
 import { useOptimisticMoves } from '@/composables/useOptimisticMoves'
@@ -29,7 +28,8 @@ export const useGameStore = defineStore('game', () => {
   // --- Server-pushed state ---
   const authoritativeBoard = ref<Board>([])
   const maxCooldowns = ref<Record<string, number>>({})
-  const stablePromotionNames = ref<string[]>([])
+  // The server's promotion options for the current game (full state messages only).
+  const promotionPieces = ref<string[]>([])
   // Null until the server's join message arrives.
   const role = ref<Role | null>(null)
   const gameId = ref<string | null>(null)
@@ -141,6 +141,15 @@ export const useGameStore = defineStore('game', () => {
     awaitingBoard.value = false
   }
 
+  // --- Promotion options ---
+  let incomingPromotionPieces: string[] | null = null
+
+  /** Keep the chosen promotion piece if this game offers it, else take the first. */
+  function setPromotionPieces(names: string[]): void {
+    promotionPieces.value = names
+    if (!names.includes(selectedPromotion.value)) selectedPromotion.value = names[0] ?? ''
+  }
+
   // --- WS subscription lifecycle ---
   let unsubscribers: Array<() => void> = []
   let currentLobby: string | null = null
@@ -162,15 +171,8 @@ export const useGameStore = defineStore('game', () => {
       }),
       gameSocket.on('cooldowns', (c) => clock.applySnapshot(c, rttMonitor.rtt)),
       gameSocket.on('maxCooldowns', (mc) => { maxCooldowns.value = mc }),
-      gameSocket.on('pieceNames', (names) => {
-        if (stablePromotionNames.value.length === 0) {
-          stablePromotionNames.value = promotablePieces(names)
-        }
-        const promotable = stablePromotionNames.value
-        if (!promotable.includes(selectedPromotion.value)) {
-          selectedPromotion.value = promotable[0] ?? ''
-        }
-      }),
+      // Arrives before 'gameId' in the same message; applied there (see below).
+      gameSocket.on('promotionPieces', (names) => { incomingPromotionPieces = names }),
       gameSocket.on('role', (r) => { role.value = r }),
       gameSocket.on('gameId', (id) => {
         if (id !== gameId.value) {
@@ -178,8 +180,12 @@ export const useGameStore = defineStore('game', () => {
           inCheck.value = noFlags()
           inAntiCheck.value = noFlags()
           selected.value = null
+          optimistic.reset()
           clearLegalMoves()
+          promotionPieces.value = []
         }
+        if (incomingPromotionPieces) setPromotionPieces(incomingPromotionPieces)
+        incomingPromotionPieces = null
         gameId.value = id
       }),
       gameSocket.on('winner', (w) => { winner.value = w }),
@@ -224,7 +230,8 @@ export const useGameStore = defineStore('game', () => {
     inAntiCheck.value = noFlags()
     selected.value = null
     clearLegalMoves()
-    stablePromotionNames.value = []
+    promotionPieces.value = []
+    incomingPromotionPieces = null
   }
 
   function setLatencyHiding(enabled: boolean): void {
@@ -306,7 +313,7 @@ export const useGameStore = defineStore('game', () => {
 
   return {
     // state
-    board, cooldownGrid: clock.grid, maxCooldowns, stablePromotionNames,
+    board, cooldownGrid: clock.grid, maxCooldowns, promotionPieces,
     role, playerColor, viewColor, isSpectator, isHost,
     gameId, winner, inCheck, inAntiCheck,
     selected, legalMoves, selectedPromotion, rtt,

@@ -21,7 +21,7 @@ const props = defineProps<{ name: string }>()
 const game = useGameStore()
 const catalog = useCatalogStore()
 const {
-  board, cooldownGrid, maxCooldowns, stablePromotionNames, role, playerColor, viewColor, isSpectator, isHost, gameId, winner,
+  board, cooldownGrid, maxCooldowns, promotionPieces, role, playerColor, viewColor, isSpectator, isHost, gameId, winner,
   selected, legalMoves, selectedPromotion, rtt, inCheck, inAntiCheck, rejectedSquares,
   latencyHidingEnabled,
 } = storeToRefs(game)
@@ -253,8 +253,8 @@ async function copyLobbyLink() {
           :in-anti-check="inAntiCheck"
         />
         <PromotionBar
-          v-if="playerColor && stablePromotionNames.length"
-          :piece-names="stablePromotionNames"
+          v-if="playerColor && promotionPieces.length"
+          :piece-names="promotionPieces"
           :selected="selectedPromotion"
           :player-color="playerColor"
           @select="(n: string) => (selectedPromotion = n)"
