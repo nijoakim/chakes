@@ -602,3 +602,11 @@ async def test_broadcast_drops_and_closes_slow_and_broken_clients():
     assert mgr._connections["room"] == [good]
     assert slow.closed_with == 1011 and broken.closed_with == 1011
     assert good.closed_with is None
+
+
+@pytest.mark.parametrize("name", [".", ".."])
+def test_dot_segment_lobby_names_are_rejected(client, name):
+    """'.'/'..' are resolved away by browsers as URL dot segments, so a lobby
+    with such a name could never be opened by link."""
+    r = client.post("/api/lobby", params={"name": name})
+    assert r.status_code == 422

@@ -99,7 +99,8 @@ def validate_lobby_name(name: str) -> str | None:
 
     Mirrors the frontend rule (lobbySummary.ts `validateLobbyName`): at most 40
     characters of letters, numbers, space, `-`, `_` and `.`. Additionally the
-    name must not be blank or start/end with a space (the frontend trims).
+    name must not be blank or start/end with a space (the frontend trims),
+    and must not be "." or "..".
     """
     if len(name) > MAX_LOBBY_NAME_LENGTH:
         return f"Lobby name must be at most {MAX_LOBBY_NAME_LENGTH} characters."
@@ -107,6 +108,10 @@ def validate_lobby_name(name: str) -> str | None:
         return "Lobby name must not be blank or start or end with a space."
     if not all(c.isalnum() or c in _LOBBY_NAME_PUNCTUATION for c in name):
         return "Lobby name may only contain letters, numbers, spaces, dashes, underscores and dots."
+    if name in (".", ".."):
+        # Browsers resolve these as URL dot segments (even percent-encoded),
+        # so such a lobby could never be opened by link.
+        return "Lobby name must not be '.' or '..'."
     return None
 
 
