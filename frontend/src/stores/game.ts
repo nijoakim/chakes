@@ -4,7 +4,7 @@ import * as api from '@/services/api'
 import { gameSocket, type AllLegalMoves, type ConnectionState, type SquareLegalMoves } from '@/services/gameSocket'
 import { RttMonitor } from '@/services/rtt'
 import type { Board, Color, Role, Winner } from '@/services/types'
-import type { SideFlags } from '@/chakes/types'
+import type { GameSettings, SideFlags } from '@/chakes/types'
 import { squareKey, type Square } from '@/chakes/square'
 import { decideLeftClick, decideRightClick, type ClickAction, type ClickState } from '@/chakes/input'
 import { useCooldownClock } from '@/composables/useCooldownClock'
@@ -265,14 +265,15 @@ export const useGameStore = defineStore('game', () => {
   }
 
   // --- Game actions ---
-  async function startNewGame(
-    gameType: string,
-    cooldownSettings: Record<string, number>,
-    upsideDown: boolean,
-  ): Promise<void> {
-    if (!currentLobby) return
-    resetGameState()
-    await api.createGame(currentLobby, useSessionStore().token, { gameType, cooldowns: cooldownSettings, upsideDown })
+  /**
+   * Ask the server to start a new game (replacing the current one). Local
+   * state is left alone: the new game's state message (new game id) switches
+   * over, so the current game stays on screen until then, and stays intact if
+   * the request fails (it rejects with the ApiError / network error).
+   */
+  async function startNewGame(settings: GameSettings): Promise<void> {
+    if (!currentLobby) throw new Error('Not in a lobby.')
+    await api.createGame(currentLobby, useSessionStore().token, settings)
   }
 
   function isOnCooldown(sq: Square): boolean {

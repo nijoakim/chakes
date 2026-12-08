@@ -4,7 +4,7 @@ import { storeToRefs } from 'pinia'
 import { useCatalogStore } from '@/stores/catalog'
 import { useGameStore } from '@/stores/game'
 import { useKeyboardShortcuts } from '@/composables/useKeyboardShortcuts'
-import { listLobbies } from '@/services/api'
+import { describeError, listLobbies } from '@/services/api'
 import type { GameSettings } from '@/chakes/types'
 import ChakesBoard from '@/components/chakes/ChakesBoard.vue'
 import GameResult from '@/components/chakes/GameResult.vue'
@@ -36,7 +36,11 @@ const lobbyUrl = computed(() => `${window.location.origin}/lobby/${encodeURIComp
 
 onMounted(async () => {
   game.connect(props.name)
-  await catalog.load()
+  try {
+    await catalog.load()
+  } catch (e) {
+    console.warn('Failed to load the game catalogue:', e)
+  }
 })
 
 onUnmounted(() => {
@@ -46,14 +50,36 @@ onUnmounted(() => {
 
 useKeyboardShortcuts({ Escape: () => game.deselect() })
 
-async function onStartGame(payload: GameSettings) {
-  lastSettings.value = payload
-  await game.startNewGame(payload.gameType, payload.cooldowns, payload.upsideDown)
+// --- Starting games (host actions) ---
+/** A start, rematch or settings lookup is in flight; further requests are ignored. */
+const starting = ref(false)
+const startError = ref('')
+
+/** Run one host action at a time, clearing the previous error first. */
+async function hostAction(action: () => Promise<void>): Promise<void> {
+  if (starting.value) return
+  starting.value = true
+  startError.value = ''
+  try {
+    await action()
+  } finally {
+    starting.value = false
+  }
 }
 
-// --- End of game (host actions) ---
-const hostBusy = ref(false)
-const hostError = ref('')
+/** Start a game. The server's state message for it switches the view over. */
+async function startGame(settings: GameSettings): Promise<void> {
+  lastSettings.value = settings
+  try {
+    await game.startNewGame(settings)
+  } catch (e) {
+    startError.value = `Couldn't start the game: ${describeError(e)}`
+  }
+}
+
+function onStartGame(settings: GameSettings) {
+  return hostAction(() => startGame(settings))
+}
 
 /**
  * The settings of the game just played. Known locally if this page started it;
@@ -72,37 +98,35 @@ async function currentSettings(): Promise<GameSettings | undefined> {
   return lastSettings.value
 }
 
-async function onRematch() {
-  hostBusy.value = true
-  hostError.value = ''
-  try {
-    const settings = await currentSettings()
+function onRematch() {
+  return hostAction(async () => {
+    let settings: GameSettings | undefined
+    try {
+      settings = await currentSettings()
+    } catch (e) {
+      startError.value = `Couldn't read the last game settings: ${describeError(e)}`
+      return
+    }
     if (!settings) {
-      hostError.value = 'Could not read the last game settings — choose them again.'
+      startError.value = 'Could not read the last game settings — choose them again.'
       game.resetGameState()
       return
     }
-    await onStartGame(settings)
-  } catch {
-    hostError.value = 'Could not start a rematch. Please try again.'
-  } finally {
-    hostBusy.value = false
-  }
+    await startGame(settings)
+  })
 }
 
 // Local only: returns the host to the setup screen; the server game is not ended
 // until the host starts a new one.
-async function onChangeSettings() {
-  hostBusy.value = true
-  hostError.value = ''
-  try {
-    await currentSettings()
-  } catch {
-    // Fall back to the setup screen's defaults.
-  } finally {
-    hostBusy.value = false
-  }
-  game.resetGameState()
+function onChangeSettings() {
+  return hostAction(async () => {
+    try {
+      await currentSettings()
+    } catch {
+      // Fall back to the setup screen's defaults.
+    }
+    game.resetGameState()
+  })
 }
 
 // --- Connection ---
@@ -207,11 +231,11 @@ async function copyLobbyLink() {
           :url="lobbyUrl"
         />
         <p
-          v-if="hostError"
+          v-if="startError"
           class="host-error"
           role="alert"
         >
-          {{ hostError }}
+          {{ startError }}
         </p>
         <GameSetup
           :initial-settings="lastSettings"
@@ -266,8 +290,8 @@ async function copyLobbyLink() {
         :is-host="isHost"
         :in-check="inCheck"
         :in-anti-check="inAntiCheck"
-        :busy="hostBusy"
-        :error="hostError"
+        :busy="starting"
+        :error="startError"
         @rematch="onRematch"
         @change-settings="onChangeSettings"
       />
@@ -455,9 +479,18 @@ async function copyLobbyLink() {
   margin-top: 20vh;
   color: var(--text);
 }
+/* Sticky so it stays in view wherever the host scrolled to the Start button. */
 .host-error {
+  position: sticky;
+  top: 8px;
+  z-index: 3;
+  margin: 0;
+  padding: 6px 12px;
   font-size: 14px;
   color: var(--status-check-fg);
+  background: var(--status-check-bg);
+  border: 1px solid var(--status-check-border);
+  border-radius: var(--radius);
 }
 
 /* ---- In game ----------------------------------------------------------- */

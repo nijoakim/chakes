@@ -186,6 +186,30 @@ describe('game store', () => {
     })
   })
 
+  describe('startNewGame', () => {
+    it('keeps the current game until the new one arrives, and on failure', async () => {
+      join('g1', { winner: 'white' })
+      const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+        new Response(JSON.stringify({ detail: 'Only seated players can start a game.' }), { status: 403 }),
+      )
+      vi.stubGlobal('fetch', fetchMock)
+      const settings = { gameType: 'orthodox', cooldowns: {}, upsideDown: false }
+      const pending = game.startNewGame(settings)
+      expect(game.gameId).toBe('g1') // no local reset before the request
+      await expect(pending).rejects.toMatchObject({ status: 403 })
+      expect(game.gameId).toBe('g1')
+      expect(game.winner).toBe('white')
+      expect(String(fetchMock.mock.calls[0][0])).toBe(
+        `/api/lobby/lobby/game?token=${encodeURIComponent(useSessionStore().token)}`,
+      )
+
+      // The new game's state message drives the switch.
+      ws.serverSend(fullState('g2'))
+      expect(game.gameId).toBe('g2')
+      expect(game.winner).toBeNull()
+    })
+  })
+
   it('keeps the session token', () => {
     expect(MockWebSocket.last.url).toContain(`token=${encodeURIComponent(useSessionStore().token)}`)
   })
