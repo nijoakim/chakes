@@ -1,4 +1,4 @@
-import type { Board, Color, Cooldowns, Role } from './types'
+import type { Board, Cooldowns, Role, Winner } from './types'
 import type { SideFlags } from '@/chakes/types'
 import { fromWire, fromWireKey, fromWireTuple, squareKey, toWire, type Square } from '@/chakes/square'
 
@@ -9,7 +9,7 @@ export interface GameSocketEvents {
   pieceNames: string[]
   role: Role
   gameId: string
-  winner: Color | null
+  winner: Winner | null
   /** Version of the board just emitted; emitted last for a game-state message. */
   boardVersion: number
   pong: { id: string }
@@ -28,7 +28,7 @@ export interface AllLegalMoves {
   /** Keyed by squareKey of the source square; values are squareKeys of destinations. */
   moves: Record<string, Set<string>>
   /** Only on the background push: present once a winner is decided (see handlePush). */
-  winner?: Color | null
+  winner?: Winner | null
 }
 
 export interface SquareLegalMoves {
@@ -151,7 +151,7 @@ export class GameSocket {
       }
       // A game-state message already emitted its winner; the move push carries
       // it separately (omitted until decided, like in game state).
-      if (!isState && 'winner' in data) all.winner = data.winner ?? null
+      if (!isState && 'winner' in data) all.winner = parseWinner(data.winner)
       this.emit('legalMoves', all)
     }
     // Last, so listeners see the complete state (incl. bundled legal moves).
@@ -167,7 +167,7 @@ export class GameSocket {
     if ('piece_names' in data) this.emit('pieceNames', data.piece_names)
     this.emit('gameId', data.game_id)
     // `winner` is omitted until decided; present means the game is over.
-    if ('winner' in data) this.emit('winner', data.winner ?? null)
+    if ('winner' in data) this.emit('winner', parseWinner(data.winner))
     this.emit('inCheck', { white: data.white_in_check ?? false, black: data.black_in_check ?? false })
     this.emit('inAntiCheck', { white: data.white_in_anti_check ?? false, black: data.black_in_anti_check ?? false })
   }
@@ -175,6 +175,10 @@ export class GameSocket {
 
 function parseRole(wire: unknown): Role {
   return wire === 'white' || wire === 'black' ? wire : 'spectator'
+}
+
+function parseWinner(wire: unknown): Winner | null {
+  return wire === 'white' || wire === 'black' || wire === 'draw' ? wire : null
 }
 
 function parseDests(wire: number[][]): Set<string> {

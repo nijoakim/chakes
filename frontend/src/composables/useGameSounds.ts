@@ -3,7 +3,7 @@ import { storeToRefs } from 'pinia'
 import { useGameStore } from '@/stores/game'
 import { gameSocket } from '@/services/gameSocket'
 import { installAudioUnlock, playSound } from '@/services/sound'
-import type { Color, Cooldowns, Role } from '@/services/types'
+import type { Color, Cooldowns, Role, Winner } from '@/services/types'
 import type { DisplayBoard, SideFlags } from '@/chakes/types'
 
 /** A game id that appears after the lobby sat game-less this long is a fresh start, not a join. */
@@ -13,7 +13,7 @@ interface Snapshot {
   board: DisplayBoard
   role: Role | null
   gameId: string | null
-  winner: Color | null
+  winner: Winner | null
   inCheck: SideFlags
   inAntiCheck: SideFlags
   cooldowns: Cooldowns
@@ -72,7 +72,9 @@ export function useGameSounds(): void {
 
     if (cur.winner !== null && prev.winner === null) {
       // The final move's own click/capture would only muddy the end cue.
-      if (sawLive) playSound(me === null ? 'gameEnd' : cur.winner === me ? 'gameWin' : 'gameLoss')
+      if (!sawLive) return
+      if (me === null || cur.winner === 'draw') playSound('gameEnd')
+      else playSound(cur.winner === me ? 'gameWin' : 'gameLoss')
       return
     }
 

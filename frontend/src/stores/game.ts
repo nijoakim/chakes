@@ -3,7 +3,7 @@ import { ref, shallowRef, computed, watch } from 'vue'
 import * as api from '@/services/api'
 import { gameSocket, type AllLegalMoves, type SquareLegalMoves } from '@/services/gameSocket'
 import { RttMonitor } from '@/services/rtt'
-import type { Board, Color, Role } from '@/services/types'
+import type { Board, Color, Role, Winner } from '@/services/types'
 import type { SideFlags } from '@/chakes/types'
 import { squareKey, type Square } from '@/chakes/square'
 import { promotablePieces } from '@/chakes/promotion'
@@ -33,7 +33,7 @@ export const useGameStore = defineStore('game', () => {
   // Null until the server's join message arrives.
   const role = ref<Role | null>(null)
   const gameId = ref<string | null>(null)
-  const winner = ref<Color | null>(null)
+  const winner = ref<Winner | null>(null)
   const inCheck = ref<SideFlags>(noFlags())
   const inAntiCheck = ref<SideFlags>(noFlags())
   // Version of authoritativeBoard (-1: none yet). Bumped by the server per move.
