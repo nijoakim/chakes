@@ -1,14 +1,14 @@
 <!--
   GameSetup — the host's game settings: variant, cooldowns, starting-position
   preview and piece guide, and the Start button. Emits `start` with the
-  settings.
+  settings; the parent sets `busy` while it creates the game.
 
   Data flows: the catalog store (game types, piece guides), the selected
   variant's piece definitions and the setup preview. Each request is keyed by
   the settings it is for and only the latest one may update the screen
   (./setup/useLatestRequest.ts). Start stays disabled until the selected
-  variant's pieces are loaded, so the cooldowns sent always belong to the
-  selected variant.
+  variant's pieces are loaded and every cooldown field is valid, so the
+  cooldowns sent always belong to the selected variant.
 -->
 
 <script setup lang="ts">
@@ -25,10 +25,12 @@ import { isOverride, resolveCooldowns, retainOffsets, stateFromCooldowns } from 
 import { guidePieceFor, sortPieceDefs } from './setup/pieces'
 import { useLatestRequest } from './setup/useLatestRequest'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   /** Settings to start from, e.g. those of the previous game. */
   initialSettings?: GameSettings
-}>()
+  /** The parent is creating the game: Start is disabled and shows progress. */
+  busy?: boolean
+}>(), { initialSettings: undefined, busy: false })
 
 const emit = defineEmits<{ (e: 'start', payload: GameSettings): void }>()
 
@@ -43,6 +45,7 @@ const upsideDown = ref(props.initialSettings?.upsideDown ?? false)
 const initialCooldowns = stateFromCooldowns(props.initialSettings?.cooldowns)
 const baseCooldown = ref(initialCooldowns.base)
 const cooldownOffsets = ref(initialCooldowns.offsets)
+const cooldownErrors = ref(false)
 
 // --- Data -----------------------------------------------------------------
 
@@ -80,13 +83,14 @@ function showGuide(name: string) {
 
 // --- Start ----------------------------------------------------------------
 
-/** Why Start is disabled, if it is. */
+/** Why Start is disabled, if it is (other than `busy`). */
 const startBlocker = computed<string | null>(() => {
   if (defs.status.value === 'loading') return 'Loading the pieces…'
   if (defs.status.value === 'error') return 'The pieces of this variant could not be loaded.'
+  if (cooldownErrors.value) return 'Fix the highlighted cooldowns to start.'
   return null
 })
-const canStart = computed(() => startBlocker.value === null)
+const canStart = computed(() => !props.busy && startBlocker.value === null)
 
 function onStart() {
   // 'ready' means defs.data holds the selected variant's pieces (see useLatestRequest).
@@ -124,6 +128,7 @@ const summary = computed(() => {
         <CooldownEditor
           v-model:base="baseCooldown"
           v-model:offsets="cooldownOffsets"
+          v-model:has-errors="cooldownErrors"
           :piece-defs="pieceDefs"
           :loading="defs.status.value === 'loading'"
           :error="defs.error.value"
@@ -157,15 +162,16 @@ const summary = computed(() => {
         <span
           class="start-hint"
           role="status"
-        >{{ startBlocker ?? '' }}</span>
+        >{{ busy ? 'Starting the game…' : (startBlocker ?? '') }}</span>
       </div>
       <button
         type="button"
         class="primary start-btn"
         :disabled="!canStart"
+        :aria-busy="busy"
         @click="onStart"
       >
-        Start game
+        {{ busy ? 'Starting…' : 'Start game' }}
       </button>
     </div>
   </div>
@@ -232,6 +238,9 @@ const summary = computed(() => {
   padding: 10px 32px;
   font-size: 17px;
   flex: none;
+}
+.start-btn[aria-busy='true'] {
+  cursor: progress;
 }
 
 /* Single column on narrow screens: variant, board, guide, then cooldowns.

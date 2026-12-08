@@ -59,7 +59,7 @@ function guideFor(name: string): PieceGuide {
 
 let wrapper: VueWrapper | null = null
 
-function mountSetup(props: { initialSettings?: GameSettings } = {}) {
+function mountSetup(props: { initialSettings?: GameSettings; busy?: boolean } = {}) {
   wrapper = mount(GameSetup, { props, attachTo: document.body })
   return wrapper
 }
@@ -200,12 +200,50 @@ describe('GameSetup', () => {
     expect(w.findAll('[role="radiogroup"] input')).toHaveLength(2)
   })
 
+  it('disables Start and shows progress while busy', async () => {
+    const w = mountSetup({ busy: true })
+    await flushPromises()
+    expect(startButton(w).attributes('disabled')).toBeDefined()
+    expect(startButton(w).attributes('aria-busy')).toBe('true')
+    expect(startButton(w).text()).toBe('Starting…')
+    await startButton(w).trigger('click')
+    expect(startEvents(w)).toHaveLength(0)
+
+    await w.setProps({ busy: false })
+    expect(startButton(w).attributes('disabled')).toBeUndefined()
+    expect(startButton(w).text()).toBe('Start game')
+  })
+
+  it('validates cooldown inputs inline and blocks Start until fixed', async () => {
+    const w = mountSetup()
+    await flushPromises()
+    const rook = w.get('input[aria-label="Rook cooldown in seconds"]')
+
+    for (const bad of ['-1', '3601', '']) {
+      await rook.setValue(bad)
+      expect(rook.attributes('aria-invalid')).toBe('true')
+      expect(w.get('.cooldown-card .field-error[role="alert"]').text()).not.toBe('')
+      expect(startButton(w).attributes('disabled')).toBeDefined()
+    }
+    await rook.trigger('change')
+    expect((rook.element as HTMLInputElement).value).toBe('') // invalid text is kept
+
+    await rook.setValue('7')
+    await rook.trigger('change')
+    expect(rook.attributes('aria-invalid')).toBe('false')
+    expect(w.find('.field-error').exists()).toBe(false)
+    expect(startButton(w).attributes('disabled')).toBeUndefined()
+    expect(w.get('.offset-badge').text()).toBe('+4')
+
+    await startButton(w).trigger('click')
+    expect(startEvents(w)[0]![0].cooldowns).toEqual({ Knight: 3, Rook: 7 })
+  })
+
   it('moves every piece with the base, keeping overrides as offsets', async () => {
     const w = mountSetup()
     await flushPromises()
     const rook = w.get('input[aria-label="Rook cooldown in seconds"]')
     await rook.setValue('5') // base 3 -> offset +2
-    await rook.trigger('change')
     await w.get('button[aria-label="Increase base cooldown"]').trigger('click')
     expect((rook.element as HTMLInputElement).value).toBe('6')
     expect(w.get('input[aria-label="Knight cooldown in seconds"]').element).toHaveProperty('value', '4')

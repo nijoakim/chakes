@@ -2,17 +2,21 @@
   CooldownEditor — the base cooldown and a table of the variant's pieces with
   their own cooldowns (an offset from the base; see ./cooldowns.ts). Selecting
   a piece emits `select-piece` for the movement guide.
+
+  Typed values are validated as you type (finite, 0..MAX_COOLDOWN seconds):
+  valid ones apply at once, invalid ones stay in the field with an inline
+  message and set the `hasErrors` model so the parent can block Start.
 -->
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import type { PieceDef } from '@/services/types'
 import BoardSquare from '@/components/board/BoardSquare.vue'
 import PieceSprite from '@/components/chakes/PieceSprite.vue'
 import { isFairy } from './pieces'
 import {
   MAX_COOLDOWN, adjustBase, concreteCooldown, defaultState, formatOffset, isDefaultState, isOverride,
-  withPieceCooldown, withPieceReset, type CooldownOffsets, type CooldownState,
+  parseCooldownInput, withPieceCooldown, withPieceReset, type CooldownOffsets, type CooldownState,
 } from './cooldowns'
 
 const props = defineProps<{
@@ -34,36 +38,77 @@ const emit = defineEmits<{
 
 const base = defineModel<number>('base', { required: true })
 const offsets = defineModel<CooldownOffsets>('offsets', { required: true })
+/** True while any field holds an invalid value. */
+const hasErrors = defineModel<boolean>('hasErrors', { default: false })
+
 const state = computed<CooldownState>(() => ({ base: base.value, offsets: offsets.value }))
+
+/** Text the user typed that is not normalised yet, with its validation error. */
+interface Draft { raw: string; error: string | null }
+const drafts = ref<Record<string, Draft>>({})
+
+watch(drafts, (d) => {
+  hasErrors.value = Object.values(d).some((x) => x.error !== null)
+}, { deep: true, immediate: true })
+
+// Drop drafts of pieces that are no longer listed.
+watch(() => props.pieceDefs, (defs) => {
+  const names = new Set(defs.map((p) => p.name))
+  drafts.value = Object.fromEntries(Object.entries(drafts.value).filter(([name]) => names.has(name)))
+})
 
 function concrete(name: string): number {
   return concreteCooldown(state.value, name)
 }
 
-function onCooldownChange(name: string, event: Event) {
-  const input = event.target as HTMLInputElement
-  const parsed = input.value.trim() === '' ? NaN : Number(input.value)
-  if (Number.isFinite(parsed)) offsets.value = withPieceCooldown(state.value, name, parsed)
-  // Always show the value actually in effect (reverts empty / invalid input).
-  input.value = String(concrete(name))
+function displayValue(name: string): string | number {
+  return drafts.value[name]?.raw ?? concrete(name)
+}
+
+function onInput(name: string, event: Event) {
+  const raw = (event.target as HTMLInputElement).value
+  const parsed = parseCooldownInput(raw)
+  if (parsed.ok) {
+    offsets.value = withPieceCooldown(state.value, name, parsed.value)
+    drafts.value[name] = { raw, error: null }
+  } else {
+    drafts.value[name] = { raw, error: parsed.message }
+  }
+}
+
+function onChange(name: string, event: Event) {
+  if (drafts.value[name]?.error) return // keep the invalid text and its message
+  delete drafts.value[name]
+  // Show the value actually in effect (e.g. rounded).
+  ;(event.target as HTMLInputElement).value = String(concrete(name))
+}
+
+/** Forget the typed text of fields whose value was valid (and is applied), so they show the value in effect. */
+function settleValidDrafts() {
+  drafts.value = Object.fromEntries(Object.entries(drafts.value).filter(([, d]) => d.error !== null))
 }
 
 function resetPiece(name: string) {
+  settleValidDrafts()
+  delete drafts.value[name]
   offsets.value = withPieceReset(offsets.value, name)
 }
 
 function stepBase(delta: number) {
+  settleValidDrafts()
   base.value = adjustBase(base.value, delta)
 }
 
 /** Engine defaults: base = their average, each piece offset to its own default. */
 function resetAll() {
+  drafts.value = {}
   const next = defaultState(props.pieceDefs)
   base.value = next.base
   offsets.value = next.offsets
 }
 
-const isDefault = computed(() => isDefaultState(state.value, props.pieceDefs))
+const isDefault = computed(() => isDefaultState(state.value, props.pieceDefs) && !hasErrors.value)
+const errorId = (name: string) => `setup-cooldown-error-${name.replace(/\W+/g, '-')}`
 </script>
 
 <template>
@@ -168,7 +213,7 @@ const isDefault = computed(() => isDefaultState(state.value, props.pieceDefs))
         <tr
           v-for="p in pieceDefs"
           :key="p.name"
-          :class="{ override: isOverride(offsets, p.name), selected: selectedPiece === p.name }"
+          :class="{ override: isOverride(offsets, p.name), selected: selectedPiece === p.name, invalid: !!drafts[p.name]?.error }"
         >
           <td>
             <button
@@ -217,11 +262,20 @@ const isDefault = computed(() => isDefaultState(state.value, props.pieceDefs))
                 step="1"
                 inputmode="numeric"
                 :aria-label="`${p.name} cooldown in seconds`"
-                :value="concrete(p.name)"
-                @change="onCooldownChange(p.name, $event)"
+                :aria-invalid="!!drafts[p.name]?.error"
+                :aria-describedby="drafts[p.name]?.error ? errorId(p.name) : undefined"
+                :value="displayValue(p.name)"
+                @input="onInput(p.name, $event)"
+                @change="onChange(p.name, $event)"
               >
               <span aria-hidden="true">s</span>
             </span>
+            <span
+              v-if="drafts[p.name]?.error"
+              :id="errorId(p.name)"
+              class="field-error"
+              role="alert"
+            >{{ drafts[p.name]!.error }}</span>
           </td>
           <td class="override-cell">
             <template v-if="isOverride(offsets, p.name)">
@@ -391,6 +445,16 @@ tr.override input[type=number] {
   border-color: var(--accent);
   background: var(--accent-bg);
   font-weight: 700;
+}
+tr.invalid input[type=number] {
+  border-color: var(--status-check-fg);
+  background: var(--status-check-bg);
+}
+.field-error {
+  display: block;
+  font-size: 12px;
+  line-height: 1.3;
+  color: var(--status-check-fg);
 }
 .override-cell {
   white-space: nowrap;
