@@ -6,7 +6,7 @@ from typing import cast
 from urllib.parse import quote
 
 import pytest
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 from fastapi import WebSocket
 from starlette.websockets import WebSocketDisconnect
 
@@ -23,6 +23,7 @@ from chakes.backend.models import (
 )
 from chakes.backend.services import (
     ChakesService,
+    ConnectionManager,
     EngineError,
     InvalidPromotionError,
     LobbyService,
@@ -546,3 +547,58 @@ async def test_background_sweeper_removes_expired_lobbies(monkeypatch):
         assert api.lobbies.get("idle") is None
     finally:
         task.cancel()
+
+
+# ---------------------------------------------------------------------------
+# Broadcasts are concurrent and bounded: a slow or broken client is dropped
+# instead of stalling the lobby.
+# ---------------------------------------------------------------------------
+
+
+class _Msg(BaseModel):
+    text: str
+
+
+class _SlowWS:
+    def __init__(self, delay: float) -> None:
+        self.delay = delay
+        self.received: list[str] = []
+        self.closed_with: int | None = None
+
+    async def send_text(self, payload: str) -> None:
+        await asyncio.sleep(self.delay)
+        self.received.append(payload)
+
+    async def close(self, code: int = 1000) -> None:
+        self.closed_with = code
+
+
+class _BrokenWS(_SlowWS):
+    async def send_text(self, payload: str) -> None:
+        raise RuntimeError("half-closed")
+
+
+async def test_broadcast_sends_concurrently():
+    mgr = ConnectionManager(send_timeout=5)
+    sockets = [_SlowWS(0.2) for _ in range(5)]
+    mgr._connections["room"] = cast(list[WebSocket], sockets)
+    loop = asyncio.get_running_loop()
+    start = loop.time()
+    await mgr.broadcast("room", _Msg(text="hi"))
+    assert loop.time() - start < 0.6  # sequential would take >= 1 s
+    assert all(len(ws.received) == 1 for ws in sockets)
+    assert mgr.connection_count("room") == 5
+
+
+async def test_broadcast_drops_and_closes_slow_and_broken_clients():
+    mgr = ConnectionManager(send_timeout=0.05)
+    good, slow, broken = _SlowWS(0), _SlowWS(60), _BrokenWS(0)
+    mgr._connections["room"] = cast(list[WebSocket], [slow, broken, good])
+    loop = asyncio.get_running_loop()
+    start = loop.time()
+    await mgr.broadcast("room", _Msg(text="hi"))
+    assert loop.time() - start < 1
+    assert len(good.received) == 1
+    assert mgr._connections["room"] == [good]
+    assert slow.closed_with == 1011 and broken.closed_with == 1011
+    assert good.closed_with is None

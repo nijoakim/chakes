@@ -1,8 +1,10 @@
+import asyncio
+import contextlib
 import logging
-import uuid
-from copy import deepcopy
 import time
+import uuid
 from collections.abc import Callable
+from copy import deepcopy
 from dataclasses import dataclass
 
 from fastapi import WebSocket
@@ -71,9 +73,15 @@ class JoinResult:
     game: ActiveGame | None
 
 
+# A broadcast waits at most this long for any one recipient; a socket that
+# fails or takes longer is dropped and closed.
+DEFAULT_SEND_TIMEOUT = 5.0
+
+
 class ConnectionManager:
-    def __init__(self) -> None:
+    def __init__(self, *, send_timeout: float = DEFAULT_SEND_TIMEOUT) -> None:
         self._connections: dict[str, list[WebSocket]] = {}
+        self.send_timeout = send_timeout
 
     async def accept(self, ws: WebSocket, lobby_name: str) -> None:
         await ws.accept()
@@ -91,6 +99,9 @@ class ConnectionManager:
     def connection_count(self, lobby_name: str) -> int:
         return len(self._connections.get(lobby_name, []))
 
+    def is_registered(self, ws: WebSocket, lobby_name: str) -> bool:
+        return ws in self._connections.get(lobby_name, [])
+
     # exclude_none=True: fields set to None are omitted from the wire payload.
     # Required for `winner`: the frontend checks `'winner' in data` to distinguish
     # "no winner yet" (key absent) from "winner decided" (key present, possibly null).
@@ -99,12 +110,32 @@ class ConnectionManager:
         await ws.send_text(msg.model_dump_json(exclude_none=True))
 
     async def broadcast(self, lobby_name: str, msg: BaseModel) -> None:
+        """Send `msg` to every connection of the lobby concurrently.
+
+        Takes at most about 2 * send_timeout however slow a client is: a send
+        that fails or times out drops that connection (it is unregistered and
+        closed, which ends its WebSocket handler) instead of holding up the
+        rest of the lobby and the sender.
+        """
         payload = msg.model_dump_json(exclude_none=True)
-        for ws in list(self._connections.get(lobby_name, [])):
-            try:
-                await ws.send_text(payload)
-            except Exception:
-                pass
+        sockets = list(self._connections.get(lobby_name, []))
+        sent = await asyncio.gather(*(self._send(ws, payload) for ws in sockets))
+        dead = [ws for ws, ok in zip(sockets, sent, strict=True) if not ok]
+        if dead:
+            await asyncio.gather(*(self._drop(ws, lobby_name) for ws in dead))
+
+    async def _send(self, ws: WebSocket, payload: str) -> bool:
+        try:
+            await asyncio.wait_for(ws.send_text(payload), self.send_timeout)
+            return True
+        except Exception as e:
+            logger.warning("Dropping connection after failed send: %r", e)
+            return False
+
+    async def _drop(self, ws: WebSocket, lobby_name: str) -> None:
+        self.disconnect(ws, lobby_name)
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(ws.close(code=1011), self.send_timeout)
 
 
 # How long a lobby is kept after its last connection leaves, so a player

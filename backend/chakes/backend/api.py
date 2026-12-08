@@ -376,7 +376,10 @@ async def lobby_ws(name: str, ws: WebSocket, token: str | None = None) -> None:
     except WebSocketDisconnect:
         pass
     except Exception:
-        logger.exception("WebSocket handler for lobby %r failed", name)
+        if connections.is_registered(ws, name):
+            logger.exception("WebSocket handler for lobby %r failed", name)
+        else:  # dropped by a failed broadcast; the error is just the aftermath
+            logger.info("Dropped connection to lobby %r ended", name)
         with contextlib.suppress(Exception):
             await ws.close(code=1011)  # internal error; the client may reconnect
     finally:
