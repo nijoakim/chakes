@@ -23,7 +23,7 @@ const catalog = useCatalogStore()
 const {
   board, cooldownGrid, maxCooldowns, promotionPieces, role, playerColor, viewColor, isSpectator, isHost, gameId, winner,
   selected, legalMoves, selectedPromotion, rtt, inCheck, inAntiCheck, rejectedSquares,
-  latencyHidingEnabled,
+  latencyHidingEnabled, connection,
 } = storeToRefs(game)
 
 const latencyHiding = computed({
@@ -105,6 +105,14 @@ async function onChangeSettings() {
   game.resetGameState()
 }
 
+// --- Connection ---
+const connectionNotice = computed(() => {
+  const { status, reason } = connection.value
+  if (status === 'reconnecting') return `Reconnecting…${reason ? ` (${reason})` : ''}`
+  if (status === 'closed') return `Disconnected: ${reason ?? 'the server closed the connection.'}`
+  return ''
+})
+
 // --- Header ---
 const ROLE_LABELS = { white: 'You are White', black: 'You are Black', spectator: 'Spectating' } as const
 const roleLabel = computed(() => (role.value ? ROLE_LABELS[role.value] : ''))
@@ -166,6 +174,26 @@ async function copyLobbyLink() {
         <LatencyToggle v-model="latencyHiding" />
         <RttBadge :rtt="rtt" />
       </div>
+      <p
+        v-if="connectionNotice"
+        class="conn-notice"
+        :class="connection.status"
+        role="status"
+      >
+        <span
+          class="conn-dot"
+          aria-hidden="true"
+        />
+        {{ connectionNotice }}
+        <button
+          v-if="connection.status === 'closed'"
+          type="button"
+          class="retry-btn"
+          @click="game.connect(name)"
+        >
+          Retry
+        </button>
+      </p>
     </header>
 
     <!-- Pre-game -->
@@ -196,7 +224,7 @@ async function copyLobbyLink() {
         :url="lobbyUrl"
       />
       <p
-        v-else
+        v-else-if="connection.status !== 'closed'"
         class="connecting"
         role="status"
       >
@@ -361,6 +389,47 @@ async function copyLobbyLink() {
   align-items: center;
   gap: 10px;
   margin-left: auto;
+}
+.conn-notice {
+  flex-basis: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 6px 12px;
+  font-size: 14px;
+  border: 1px solid var(--status-anti-border);
+  border-radius: var(--radius);
+  background: var(--status-anti-bg);
+  color: var(--status-anti-fg);
+}
+.conn-notice.closed {
+  border-color: var(--status-check-border);
+  background: var(--status-check-bg);
+  color: var(--status-check-fg);
+}
+.conn-dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
+  animation: pulse 1.2s ease-in-out infinite alternate;
+}
+.conn-notice.closed .conn-dot {
+  animation: none;
+}
+.retry-btn {
+  margin-left: auto;
+  padding: 2px 10px;
+  font-size: 13px;
+}
+@keyframes pulse {
+  from { opacity: 0.35; }
+  to   { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .conn-dot { animation: none; }
 }
 .visually-hidden {
   position: absolute;

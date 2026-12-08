@@ -64,7 +64,12 @@ export function useOptimisticMoves({ authoritativeBoard, playerColor, maxCooldow
     const m = pendingMoves.value.get(id)
     if (!m) return
     pendingMoves.value.delete(id)
-    const keys = [squareKey(m.src), squareKey(m.dst)]
+    flashRejected(m.src, m.dst)
+  }
+
+  /** Briefly mark a move's squares as rejected (also for moves never sent). */
+  function flashRejected(src: Square, dst: Square): void {
+    const keys = [squareKey(src), squareKey(dst)]
     rejectedSquares.value = new Set([...rejectedSquares.value, ...keys])
     const timer = setTimeout(() => {
       flashTimers.delete(timer)
@@ -97,5 +102,5 @@ export function useOptimisticMoves({ authoritativeBoard, playerColor, maxCooldow
     rejectedSquares.value = new Set()
   }
 
-  return { board, rejectedSquares, track, reject, isPendingCooldown, isPending, reset }
+  return { board, rejectedSquares, track, reject, flashRejected, isPendingCooldown, isPending, reset }
 }

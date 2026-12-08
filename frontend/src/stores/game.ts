@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { ref, shallowRef, computed, watch } from 'vue'
 import * as api from '@/services/api'
-import { gameSocket, type AllLegalMoves, type SquareLegalMoves } from '@/services/gameSocket'
+import { gameSocket, type AllLegalMoves, type ConnectionState, type SquareLegalMoves } from '@/services/gameSocket'
 import { RttMonitor } from '@/services/rtt'
 import type { Board, Color, Role, Winner } from '@/services/types'
 import type { SideFlags } from '@/chakes/types'
@@ -60,6 +60,9 @@ export const useGameStore = defineStore('game', () => {
   const viewColor = computed<Color>(() => playerColor.value ?? 'white')
   // The lobby host is the player assigned white.
   const isHost = computed(() => role.value === 'white')
+
+  // --- Connection ---
+  const connection = ref<ConnectionState>({ status: 'idle', reason: null })
 
   // --- RTT monitor ---
   const rtt = ref<number | null>(null)
@@ -134,6 +137,18 @@ export const useGameStore = defineStore('game', () => {
     gameSocket.requestLegalMoves(gameId.value, sq)
   }
 
+  /**
+   * The connection dropped: moves in flight will never get a move_result, so
+   * stop waiting for them and drop their optimistic overlay. The server's
+   * rejoin messages (join + full game state) resync the rest.
+   */
+  function dropInFlight(): void {
+    unresolvedMoves.clear()
+    awaitingBoard.value = false
+    optimistic.reset()
+    selected.value = null
+  }
+
   function clearLegalMoves(): void {
     boardVersion.value = -1
     legalMovesBySrc.value = {}
@@ -157,10 +172,18 @@ export const useGameStore = defineStore('game', () => {
   function connect(lobbyName: string): void {
     disconnect()
     currentLobby = lobbyName
-    gameSocket.connect(lobbyName, useSessionStore().token)
+    // Before our own listeners, so its rtt is current when our 'pong' handler runs.
     rttMonitor.start()
-
     unsubscribers = [
+      gameSocket.on('connection', (state) => {
+        const wasOpen = connection.value.status === 'open'
+        connection.value = state
+        if (state.status === 'open') return
+        rtt.value = null
+        if (wasOpen) dropInFlight()
+      }),
+      // Rejoined a lobby whose game is gone (or never was): leave the old one.
+      gameSocket.on('noGame', () => { if (gameId.value !== null) resetGameState() }),
       gameSocket.on('board', (b) => { authoritativeBoard.value = b }),
       gameSocket.on('boardVersion', (v) => {
         boardVersion.value = v
@@ -206,6 +229,7 @@ export const useGameStore = defineStore('game', () => {
         if (!ok && client_move_id) optimistic.reject(client_move_id)
       }),
     ]
+    gameSocket.connect(lobbyName, useSessionStore().token)
   }
 
   function disconnect(): void {
@@ -214,6 +238,7 @@ export const useGameStore = defineStore('game', () => {
     rttMonitor.stop()
     rtt.value = null
     gameSocket.disconnect()
+    connection.value = gameSocket.connection
     currentLobby = null
     role.value = null
     resetGameState()
@@ -262,15 +287,20 @@ export const useGameStore = defineStore('game', () => {
     if (!currentLobby || !gameId.value || !playerColor.value) return
     deselect()
     const clientMoveId = crypto.randomUUID()
-    unresolvedMoves.add(clientMoveId)
-    awaitingBoard.value = true
-    gameSocket.sendMove({
+    const sent = gameSocket.sendMove({
       gameId: gameId.value,
       src: from,
       dst: to,
       promotion: selectedPromotion.value,
       clientMoveId,
     })
+    // Not queued: a move made while disconnected is dropped, visibly.
+    if (!sent) {
+      optimistic.flashRejected(from, to)
+      return
+    }
+    unresolvedMoves.add(clientMoveId)
+    awaitingBoard.value = true
     optimistic.track(clientMoveId, from, to)
   }
 
@@ -314,7 +344,7 @@ export const useGameStore = defineStore('game', () => {
   return {
     // state
     board, cooldownGrid: clock.grid, maxCooldowns, promotionPieces,
-    role, playerColor, viewColor, isSpectator, isHost,
+    role, playerColor, viewColor, isSpectator, isHost, connection,
     gameId, winner, inCheck, inAntiCheck,
     selected, legalMoves, selectedPromotion, rtt,
     latencyHidingEnabled, rejectedSquares: optimistic.rejectedSquares,
