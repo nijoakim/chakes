@@ -3,6 +3,8 @@
 export type Color = 'white' | 'black'
 /** What the server assigns on join: a side, or 'spectator' once both sides are taken. */
 export type Role = Color | 'spectator'
+/** A decided game's result: the winning side, or a draw. */
+export type Winner = Color | 'draw'
 export type PieceInstance = { name: string; owner: Color }
 export type Board = (PieceInstance | null)[][]
 export type Cooldowns = number[][]

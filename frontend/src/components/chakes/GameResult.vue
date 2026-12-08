@@ -1,12 +1,12 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { Color } from '@/services/types'
+import type { Color, Winner } from '@/services/types'
 import type { SideFlags } from '@/chakes/types'
-import { COLOR_LABELS, winReason } from '@/chakes/result'
+import { describeResult } from '@/chakes/result'
 import PieceSprite from './PieceSprite.vue'
 
 const props = defineProps<{
-  winner: Color
+  winner: Winner
   /** The viewer's side, or null for spectators. */
   playerColor: Color | null
   isHost: boolean
@@ -22,42 +22,28 @@ const emit = defineEmits<{
   (e: 'changeSettings'): void
 }>()
 
-const outcome = computed<'won' | 'lost' | 'neutral'>(() => {
-  if (!props.playerColor) return 'neutral'
-  return props.playerColor === props.winner ? 'won' : 'lost'
-})
-
-const reason = computed(() => winReason(props.winner, props.inCheck, props.inAntiCheck))
-const winnerWins = computed(() => `${COLOR_LABELS[props.winner]} wins`)
-
-const headline = computed(() => {
-  if (outcome.value === 'won') return 'You won!'
-  if (outcome.value === 'lost') return 'You lost'
-  return winnerWins.value
-})
-
-// Players: "White wins by checkmate". Spectators (headline already names the
-// winner): "By checkmate", or just "Game over" when the reason is unknown.
-const summary = computed(() => {
-  if (outcome.value !== 'neutral') return reason.value ? `${winnerWins.value} ${reason.value}` : winnerWins.value
-  return reason.value ? reason.value.charAt(0).toUpperCase() + reason.value.slice(1) : 'Game over'
-})
+const result = computed(() => describeResult(props.winner, props.playerColor, props.inCheck, props.inAntiCheck))
+/** Kings shown in the badge: the winner's, or both for a draw. */
+const kings = computed<Color[]>(() => (props.winner === 'draw' ? ['white', 'black'] : [props.winner]))
 </script>
 
 <template>
   <section
     class="game-result"
-    :class="outcome"
+    :class="result.outcome"
     aria-labelledby="game-result-title"
   >
     <div class="result-head">
       <span
         class="winner-piece"
+        :class="{ pair: kings.length > 1 }"
         aria-hidden="true"
       >
         <PieceSprite
+          v-for="king in kings"
+          :key="king"
           name="King"
-          :color="winner"
+          :color="king"
         />
       </span>
       <div class="result-text">
@@ -65,10 +51,10 @@ const summary = computed(() => {
           id="game-result-title"
           role="status"
         >
-          {{ headline }}
+          {{ result.headline }}
         </h2>
         <p class="summary">
-          {{ summary }}
+          {{ result.summary }}
         </p>
       </div>
     </div>
@@ -151,6 +137,10 @@ const summary = computed(() => {
 .winner-piece :deep(.piece-img) {
   width: 34px;
   height: 34px;
+}
+.winner-piece.pair :deep(.piece-img) {
+  width: 22px;
+  height: 22px;
 }
 .result-text {
   min-width: 0;

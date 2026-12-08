@@ -1,10 +1,12 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
+import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import { useCatalogStore } from '@/stores/catalog'
 import { useGameStore } from '@/stores/game'
+import { useCopyToClipboard } from '@/composables/useCopyToClipboard'
 import { useKeyboardShortcuts } from '@/composables/useKeyboardShortcuts'
-import { listLobbies } from '@/services/api'
+import { describeError, listLobbies } from '@/services/api'
 import type { GameSettings } from '@/chakes/types'
 import ChakesBoard from '@/components/chakes/ChakesBoard.vue'
 import GameResult from '@/components/chakes/GameResult.vue'
@@ -21,9 +23,9 @@ const props = defineProps<{ name: string }>()
 const game = useGameStore()
 const catalog = useCatalogStore()
 const {
-  board, cooldownGrid, maxCooldowns, stablePromotionNames, role, playerColor, viewColor, isSpectator, isHost, gameId, winner,
+  board, cooldownGrid, maxCooldowns, promotionPieces, role, playerColor, viewColor, isSpectator, isHost, gameId, winner,
   selected, legalMoves, selectedPromotion, rtt, inCheck, inAntiCheck, rejectedSquares,
-  latencyHidingEnabled,
+  latencyHidingEnabled, connection,
 } = storeToRefs(game)
 
 const latencyHiding = computed({
@@ -32,28 +34,63 @@ const latencyHiding = computed({
 })
 
 const lastSettings = shallowRef<GameSettings | undefined>(undefined)
-const lobbyUrl = computed(() => `${window.location.origin}/lobby/${encodeURIComponent(props.name)}`)
+const router = useRouter()
+// Encoded by the router itself, so the link round-trips to the same `name` param.
+const lobbyUrl = computed(() => new URL(router.resolve({ name: 'lobby', params: { name: props.name } }).href, window.location.origin).href)
 
 onMounted(async () => {
   game.connect(props.name)
-  await catalog.load()
+  try {
+    await catalog.load()
+  } catch (e) {
+    console.warn('Failed to load the game catalogue:', e)
+  }
 })
 
 onUnmounted(() => {
   game.disconnect()
-  clearTimeout(copiedTimer)
 })
 
 useKeyboardShortcuts({ Escape: () => game.deselect() })
 
-async function onStartGame(payload: GameSettings) {
-  lastSettings.value = payload
-  await game.startNewGame(payload.gameType, payload.cooldowns, payload.upsideDown)
+// --- Starting games (host actions) ---
+/** A start, rematch or settings lookup is in flight; further requests are ignored. */
+const starting = ref(false)
+const startError = ref('')
+
+/** Run one host action at a time, clearing the previous error first. */
+async function hostAction(action: () => Promise<void>): Promise<void> {
+  if (starting.value) return
+  starting.value = true
+  startError.value = ''
+  try {
+    await action()
+  } finally {
+    starting.value = false
+  }
 }
 
-// --- End of game (host actions) ---
-const hostBusy = ref(false)
-const hostError = ref('')
+/** Start a game. The server's state message for it switches the view over. */
+async function startGame(settings: GameSettings): Promise<void> {
+  lastSettings.value = settings
+  try {
+    await game.startNewGame(settings)
+  } catch (e) {
+    startError.value = `Couldn't start the game: ${describeError(e)}`
+  }
+}
+
+function onStartGame(settings: GameSettings) {
+  return hostAction(() => startGame(settings))
+}
+
+// Navigating from one lobby straight to another (e.g. browser history) reuses
+// this component: switch lobbies rather than staying connected to the old one.
+watch(() => props.name, (name) => {
+  lastSettings.value = undefined
+  startError.value = ''
+  game.connect(name)
+})
 
 /**
  * The settings of the game just played. Known locally if this page started it;
@@ -72,57 +109,50 @@ async function currentSettings(): Promise<GameSettings | undefined> {
   return lastSettings.value
 }
 
-async function onRematch() {
-  hostBusy.value = true
-  hostError.value = ''
-  try {
-    const settings = await currentSettings()
+function onRematch() {
+  return hostAction(async () => {
+    let settings: GameSettings | undefined
+    try {
+      settings = await currentSettings()
+    } catch (e) {
+      startError.value = `Couldn't read the last game settings: ${describeError(e)}`
+      return
+    }
     if (!settings) {
-      hostError.value = 'Could not read the last game settings — choose them again.'
+      startError.value = 'Could not read the last game settings — choose them again.'
       game.resetGameState()
       return
     }
-    await onStartGame(settings)
-  } catch {
-    hostError.value = 'Could not start a rematch. Please try again.'
-  } finally {
-    hostBusy.value = false
-  }
+    await startGame(settings)
+  })
 }
 
 // Local only: returns the host to the setup screen; the server game is not ended
 // until the host starts a new one.
-async function onChangeSettings() {
-  hostBusy.value = true
-  hostError.value = ''
-  try {
-    await currentSettings()
-  } catch {
-    // Fall back to the setup screen's defaults.
-  } finally {
-    hostBusy.value = false
-  }
-  game.resetGameState()
+function onChangeSettings() {
+  return hostAction(async () => {
+    try {
+      await currentSettings()
+    } catch {
+      // Fall back to the setup screen's defaults.
+    }
+    game.resetGameState()
+  })
 }
+
+// --- Connection ---
+const connectionNotice = computed(() => {
+  const { status, reason } = connection.value
+  if (status === 'reconnecting') return `Reconnecting…${reason ? ` (${reason})` : ''}`
+  if (status === 'closed') return `Disconnected: ${reason ?? 'the server closed the connection.'}`
+  return ''
+})
 
 // --- Header ---
 const ROLE_LABELS = { white: 'You are White', black: 'You are Black', spectator: 'Spectating' } as const
 const roleLabel = computed(() => (role.value ? ROLE_LABELS[role.value] : ''))
 
-const COPIED_FEEDBACK_MS = 1500
-const copied = ref(false)
-let copiedTimer: ReturnType<typeof setTimeout> | undefined
-
-async function copyLobbyLink() {
-  try {
-    await navigator.clipboard.writeText(lobbyUrl.value)
-  } catch {
-    return // clipboard unavailable (e.g. insecure context or permission denied)
-  }
-  copied.value = true
-  clearTimeout(copiedTimer)
-  copiedTimer = setTimeout(() => { copied.value = false }, COPIED_FEEDBACK_MS)
-}
+const { copied, copy } = useCopyToClipboard()
 </script>
 
 <template>
@@ -146,7 +176,7 @@ async function copyLobbyLink() {
           :class="{ copied }"
           aria-label="Copy lobby link"
           title="Copy lobby link"
-          @click="copyLobbyLink"
+          @click="copy(lobbyUrl)"
         >
           {{ copied ? 'Copied' : 'Copy link' }}
         </button>
@@ -166,6 +196,26 @@ async function copyLobbyLink() {
         <LatencyToggle v-model="latencyHiding" />
         <RttBadge :rtt="rtt" />
       </div>
+      <p
+        v-if="connectionNotice"
+        class="conn-notice"
+        :class="connection.status"
+        role="status"
+      >
+        <span
+          class="conn-dot"
+          aria-hidden="true"
+        />
+        {{ connectionNotice }}
+        <button
+          v-if="connection.status === 'closed'"
+          type="button"
+          class="retry-btn"
+          @click="game.connect(name)"
+        >
+          Retry
+        </button>
+      </p>
     </header>
 
     <!-- Pre-game -->
@@ -179,11 +229,11 @@ async function copyLobbyLink() {
           :url="lobbyUrl"
         />
         <p
-          v-if="hostError"
+          v-if="startError"
           class="host-error"
           role="alert"
         >
-          {{ hostError }}
+          {{ startError }}
         </p>
         <GameSetup
           :initial-settings="lastSettings"
@@ -196,7 +246,7 @@ async function copyLobbyLink() {
         :url="lobbyUrl"
       />
       <p
-        v-else
+        v-else-if="connection.status !== 'closed'"
         class="connecting"
         role="status"
       >
@@ -238,8 +288,8 @@ async function copyLobbyLink() {
         :is-host="isHost"
         :in-check="inCheck"
         :in-anti-check="inAntiCheck"
-        :busy="hostBusy"
-        :error="hostError"
+        :busy="starting"
+        :error="startError"
         @rematch="onRematch"
         @change-settings="onChangeSettings"
       />
@@ -253,8 +303,8 @@ async function copyLobbyLink() {
           :in-anti-check="inAntiCheck"
         />
         <PromotionBar
-          v-if="playerColor && stablePromotionNames.length"
-          :piece-names="stablePromotionNames"
+          v-if="playerColor && promotionPieces.length"
+          :piece-names="promotionPieces"
           :selected="selectedPromotion"
           :player-color="playerColor"
           @select="(n: string) => (selectedPromotion = n)"
@@ -362,6 +412,47 @@ async function copyLobbyLink() {
   gap: 10px;
   margin-left: auto;
 }
+.conn-notice {
+  flex-basis: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 6px 12px;
+  font-size: 14px;
+  border: 1px solid var(--status-anti-border);
+  border-radius: var(--radius);
+  background: var(--status-anti-bg);
+  color: var(--status-anti-fg);
+}
+.conn-notice.closed {
+  border-color: var(--status-check-border);
+  background: var(--status-check-bg);
+  color: var(--status-check-fg);
+}
+.conn-dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: currentColor;
+  animation: pulse 1.2s ease-in-out infinite alternate;
+}
+.conn-notice.closed .conn-dot {
+  animation: none;
+}
+.retry-btn {
+  margin-left: auto;
+  padding: 2px 10px;
+  font-size: 13px;
+}
+@keyframes pulse {
+  from { opacity: 0.35; }
+  to   { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .conn-dot { animation: none; }
+}
 .visually-hidden {
   position: absolute;
   width: 1px;
@@ -386,9 +477,18 @@ async function copyLobbyLink() {
   margin-top: 20vh;
   color: var(--text);
 }
+/* Sticky so it stays in view wherever the host scrolled to the Start button. */
 .host-error {
+  position: sticky;
+  top: 8px;
+  z-index: 3;
+  margin: 0;
+  padding: 6px 12px;
   font-size: 14px;
   color: var(--status-check-fg);
+  background: var(--status-check-bg);
+  border: 1px solid var(--status-check-border);
+  border-radius: var(--radius);
 }
 
 /* ---- In game ----------------------------------------------------------- */

@@ -77,13 +77,28 @@ export function settingsFullDescription(settings: GameSettingsSummary): string {
   return [settings.game_type_label, ...pieces, ...(settings.upside_down ? ['Upside-down'] : [])].join(' · ')
 }
 
-/** Returns an error message, or null if the (already trimmed) name is acceptable. Empty means "random". */
+/**
+ * Returns an error message, or null if the name is acceptable. Empty means
+ * "random". Mirrors the backend's models.validate_lobby_name: at most
+ * MAX_LOBBY_NAME_LENGTH characters (code points, like Python's len) of
+ * letters, numbers, space, `-`, `_` and `.`, with no leading or trailing
+ * space. Additionally rejects "." and "..": as a URL path segment they are
+ * resolved away by browsers (even percent-encoded), so such a lobby could
+ * never be opened.
+ */
 export function validateLobbyName(name: string): string | null {
-  if (name.length > MAX_LOBBY_NAME_LENGTH) {
+  if (!name) return null
+  if ([...name].length > MAX_LOBBY_NAME_LENGTH) {
     return `Keep the name to ${MAX_LOBBY_NAME_LENGTH} characters or fewer.`
   }
-  if (name && !/^[\p{L}\p{N} _.-]+$/u.test(name)) {
+  if (name !== name.trim()) {
+    return 'The name must not start or end with a space.'
+  }
+  if (!/^[\p{L}\p{N} _.-]+$/u.test(name)) {
     return 'Use only letters, numbers, spaces, dashes, underscores and dots.'
+  }
+  if (name === '.' || name === '..') {
+    return 'The name must contain more than dots.'
   }
   return null
 }
