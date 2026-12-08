@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import json
 import logging
 import uuid
@@ -29,6 +30,7 @@ from chakes.backend.models import (
     compute_snapshot,
     serialize_legal_moves,
     summarize,
+    validate_lobby_name,
 )
 from chakes.engine.engine import Pos as EnginePos, piece_defs as engine_piece_defs
 from chakes.backend.server_identity import SERVER_NAME
@@ -323,16 +325,52 @@ async def _handle_legal_moves(
     )
 
 
+# Close code for a join the server refuses outright (e.g. an invalid lobby
+# name). Clients treat 4000-4999 as terminal and do not reconnect.
+WS_CLOSE_INVALID_LOBBY = 4400
+
+
+async def _receive_text(ws: WebSocket) -> str | None:
+    """Next text frame, or None for a binary frame (which clients must not send).
+
+    Raises WebSocketDisconnect when the client goes away.
+    """
+    message = await ws.receive()
+    if message["type"] == "websocket.disconnect":
+        raise WebSocketDisconnect(message.get("code", 1000), message.get("reason"))
+    text = message.get("text")
+    return text if isinstance(text, str) else None
+
+
 @router.websocket("/lobby/{name}/ws")
 async def lobby_ws(name: str, ws: WebSocket, token: str | None = None) -> None:
+    if (problem := validate_lobby_name(name)) is not None:
+        # Accept first so the browser sees our close code and reason instead
+        # of a generic handshake failure. No lobby is created.
+        await ws.accept()
+        await ws.close(code=WS_CLOSE_INVALID_LOBBY, reason=problem)
+        return
     await connections.accept(ws, name)
-    join = chakes.player_join(name, token)
-    await connections.send_to(ws, LobbyJoinedMessage(color=join.color))
-    if join.game is not None:
-        await connections.send_to(ws, GameStateMessage.from_active_game(join.game))
+    # Everything after registration runs under try/finally: whatever ends the
+    # connection (disconnect, a failed send, a bug), it must be unregistered,
+    # or the lobby would count it forever and never be cleaned up.
     try:
+        join = chakes.player_join(name, token)
+        await connections.send_to(ws, LobbyJoinedMessage(color=join.color))
+        if join.game is not None:
+            await connections.send_to(ws, GameStateMessage.from_active_game(join.game))
         while True:
-            msg = await _parse_incoming(ws, await ws.receive_text())
+            raw = await _receive_text(ws)
+            if raw is None:
+                await ws.send_json(
+                    {
+                        "type": "error",
+                        "error": "invalid_message",
+                        "detail": "Binary frames are not supported; send JSON text.",
+                    }
+                )
+                continue
+            msg = await _parse_incoming(ws, raw)
             if msg is None:
                 continue
             match msg:
@@ -343,10 +381,16 @@ async def lobby_ws(name: str, ws: WebSocket, token: str | None = None) -> None:
                 case LegalMovesMessage():
                     await _handle_legal_moves(ws, name, msg)
     except WebSocketDisconnect:
+        pass
+    except Exception:
+        logger.exception("WebSocket handler for lobby %r failed", name)
+        with contextlib.suppress(Exception):
+            await ws.close(code=1011)  # internal error; the client may reconnect
+    finally:
         connections.disconnect(ws, name)
         if connections.connection_count(name) == 0:
             lobbies.remove(name)
-            print(f"Destroyed lobby: {name}")
+            logger.info("Destroyed lobby: %s", name)
 
 
 # --- Game-setup catalogue (read-only) ---

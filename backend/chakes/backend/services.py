@@ -48,8 +48,12 @@ class ConnectionManager:
         self._connections.setdefault(lobby_name, []).append(ws)
 
     def disconnect(self, ws: WebSocket, lobby_name: str) -> None:
-        self._connections[lobby_name].remove(ws)
-        if not self._connections[lobby_name]:
+        """Unregister `ws`; a no-op if it is not (or no longer) registered."""
+        sockets = self._connections.get(lobby_name)
+        if sockets is None or ws not in sockets:
+            return
+        sockets.remove(ws)
+        if not sockets:
             del self._connections[lobby_name]
 
     def connection_count(self, lobby_name: str) -> int:
