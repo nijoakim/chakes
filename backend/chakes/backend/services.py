@@ -1,7 +1,8 @@
 import logging
 import uuid
 from copy import deepcopy
-from collections.abc import ValuesView
+import time
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from fastapi import WebSocket
@@ -106,9 +107,46 @@ class ConnectionManager:
                 pass
 
 
+# How long a lobby is kept after its last connection leaves, so a player
+# whose connection dropped can come back to the same game and seat.
+DEFAULT_RECONNECT_GRACE = 120.0
+# How long a lobby created over REST is kept if nobody ever joins it.
+DEFAULT_UNJOINED_TTL = 10 * 60.0
+
+
 class LobbyService:
-    def __init__(self) -> None:
+    """All lobbies by name, and when to forget them.
+
+    A lobby is removed once it has had no live connection for
+    `reconnect_grace` seconds (if anyone ever joined it) or `unjoined_ttl`
+    seconds (if nobody did). Removal happens in sweep(), which runs lazily on
+    listing / creating / joining and periodically (api.run_lobby_sweeper).
+    `clock` is injectable so tests need not sleep.
+    """
+
+    def __init__(
+        self,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+        reconnect_grace: float = DEFAULT_RECONNECT_GRACE,
+        unjoined_ttl: float = DEFAULT_UNJOINED_TTL,
+    ) -> None:
         self._lobbies: dict[str, Lobby] = {}
+        self.clock = clock
+        self.reconnect_grace = reconnect_grace
+        self.unjoined_ttl = unjoined_ttl
+
+    def is_expired(self, lobby: Lobby) -> bool:
+        if lobby.empty_since is None:
+            return False  # someone is connected
+        ttl = self.reconnect_grace if lobby.ever_joined else self.unjoined_ttl
+        return self.clock() - lobby.empty_since >= ttl
+
+    def sweep(self) -> None:
+        """Remove every expired lobby."""
+        for name, lobby in list(self._lobbies.items()):
+            if self.is_expired(lobby):
+                self.remove(name)
 
     def __getitem__(self, name: str) -> Lobby:
         """Plain lookup; raises KeyError if missing (never creates)."""
@@ -120,6 +158,7 @@ class LobbyService:
         Raises InvalidLobbyNameError for an unacceptable name and
         LobbyExistsError if the name is taken; an existing lobby is never replaced.
         """
+        self.sweep()
         if name:
             if (problem := validate_lobby_name(name)) is not None:
                 raise InvalidLobbyNameError(problem)
@@ -132,11 +171,12 @@ class LobbyService:
 
     def get_or_create(self, name: str) -> Lobby:
         """Return the named lobby, creating it if missing (the WebSocket join path)."""
+        self.sweep()
         lobby = self._lobbies.get(name)
         return lobby if lobby is not None else self._add(name)
 
     def _add(self, name: str) -> Lobby:
-        lobby = Lobby(name)
+        lobby = Lobby(name, created_at=self.clock())
         self._lobbies[name] = lobby
         logger.info("Created lobby: %s", name)
         return lobby
@@ -152,11 +192,20 @@ class LobbyService:
             suffix += 1
         return f"{base}-{suffix}"
 
-    def values(self) -> ValuesView[Lobby]:
-        return self._lobbies.values()
+    def values(self) -> list[Lobby]:
+        """Live lobbies (expired ones are swept first)."""
+        self.sweep()
+        return list(self._lobbies.values())
 
     def get(self, name: str) -> Lobby | None:
+        """Plain lookup, no sweep (hot path: every move). Endpoints that
+        report on a lobby call sweep() first."""
         return self._lobbies.get(name)
+
+    def leave(self, lobby: Lobby, token: str | None) -> None:
+        """One connection of `token` left `lobby`; an emptied lobby is kept
+        for the reconnect grace period (see sweep)."""
+        lobby.disconnect(token, now=self.clock())
 
     def remove(self, name: str) -> None:
         if self._lobbies.pop(name, None) is not None:
@@ -174,11 +223,9 @@ class ChakesService:
         return JoinResult(lobby=lobby, token=token, color=color, game=lobby.game)
 
     def player_leave(self, join: JoinResult) -> None:
-        """Undo player_join for one connection; an emptied lobby is removed."""
-        lobby = join.lobby
-        lobby.disconnect(join.token)
-        if lobby.connection_count() == 0 and self._lobbies.get(lobby.name) is lobby:
-            self._lobbies.remove(lobby.name)
+        """Undo player_join for one connection. The lobby, its game and its
+        seats outlive an empty spell of up to the reconnect grace period."""
+        self._lobbies.leave(join.lobby, join.token)
 
     def create_game(self, lobby_name: str, game_def: GameDef) -> ActiveGame:
         lobby = self._lobbies[lobby_name]  # KeyError if missing

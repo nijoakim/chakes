@@ -65,6 +65,21 @@ def _spawn(coro: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
     return task
 
 
+# How often expired lobbies are swept in the background (they are also swept
+# lazily whenever lobbies are listed, created or joined).
+LOBBY_SWEEP_INTERVAL = 30.0
+
+
+async def run_lobby_sweeper(interval: float = LOBBY_SWEEP_INTERVAL) -> None:
+    """Sweep expired lobbies forever; started by the app's lifespan."""
+    while True:
+        await asyncio.sleep(interval)
+        try:
+            lobbies.sweep()
+        except Exception:
+            logger.exception("Lobby sweep failed")
+
+
 async def drain_background_tasks() -> None:
     """Await all in-flight background tasks. For tests."""
     while _background_tasks:
@@ -190,6 +205,7 @@ def _lobby_not_found(name: str) -> HTTPException:
 
 @router.get("/lobby/{name}")
 def lobby_get(name: str) -> dict[str, str | None]:
+    lobbies.sweep()
     lobby = lobbies.get(name)
     if lobby is None:
         raise _lobby_not_found(name)
@@ -203,6 +219,7 @@ async def game_create(
 ) -> dict[str, str]:
     """Start (or restart) the lobby's game. Only a seated player may do this:
     `token` must hold the white or black seat."""
+    lobbies.sweep()
     lobby = lobbies.get(name)
     if lobby is None:
         raise _lobby_not_found(name)

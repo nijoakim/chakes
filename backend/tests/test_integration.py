@@ -1,5 +1,7 @@
 """End-to-end tests through the HTTP API using TestClient."""
 
+import chakes.backend.api as api
+
 
 # ---------------------------------------------------------------------------
 # Happy path: create → move (over the WebSocket) → verify board changed
@@ -79,13 +81,17 @@ def test_lobby_list_spectator_count_reflects_extra_ws(client, ws_connect):
     assert entry["spectators"] == 1
 
 
-def test_lobby_list_disconnect_destroys_empty_lobby(client):
+def test_lobby_list_disconnect_destroys_empty_lobby_after_grace(client, clock):
     client.post("/api/lobby", params={"name": "ws-destroy-lobby"})
     with client.websocket_connect("/api/lobby/ws-destroy-lobby/ws"):
         pass  # connect then immediately disconnect
-    r = client.get("/api/lobby")
-    names = [e["name"] for e in r.json()["lobbies"]]
-    assert "ws-destroy-lobby" not in names
+
+    def names() -> list[str]:
+        return [e["name"] for e in client.get("/api/lobby").json()["lobbies"]]
+
+    assert "ws-destroy-lobby" in names()  # kept for a reconnect
+    clock.advance(api.lobbies.reconnect_grace)
+    assert "ws-destroy-lobby" not in names()
 
 
 def test_lobby_list_state_transitions_waiting_to_in_progress(client, ws_connect):

@@ -16,6 +16,27 @@ def reset_singletons():
     api.connections._connections.clear()
 
 
+class FakeClock:
+    """Stands in for LobbyService.clock: time only moves when advanced."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
+@pytest.fixture()
+def clock(monkeypatch):
+    """Drive lobby expiry by hand: `clock.advance(seconds)`."""
+    fake = FakeClock()
+    monkeypatch.setattr(api.lobbies, "clock", fake)
+    return fake
+
+
 @pytest.fixture()
 def client():
     with TestClient(app) as c:

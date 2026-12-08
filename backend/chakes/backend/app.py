@@ -1,5 +1,8 @@
+import asyncio
+import contextlib
 import logging
 import math
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
 
@@ -10,14 +13,26 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.responses import FileResponse
 
-from chakes.backend.api import router
+from chakes.backend.api import router, run_lobby_sweeper
 from chakes.backend.server_identity import SERVER_NAME
 
 # A no-op if logging is already configured (e.g. by the test runner).
 logging.basicConfig(level=logging.INFO, format="%(levelname)s:%(name)s: %(message)s")
 logging.getLogger(__name__).info("Server name: %s", SERVER_NAME)
 
-app = FastAPI()
+
+@contextlib.asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    sweeper = asyncio.create_task(run_lobby_sweeper())
+    try:
+        yield
+    finally:
+        sweeper.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await sweeper
+
+
+app = FastAPI(lifespan=lifespan)
 app.include_router(router)
 
 

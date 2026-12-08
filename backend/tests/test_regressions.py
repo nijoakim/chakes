@@ -1,5 +1,6 @@
 """Regression tests for bugs found in review (one section per bug)."""
 
+import asyncio
 import logging
 from typing import cast
 from urllib.parse import quote
@@ -449,3 +450,99 @@ def test_start_game_requires_a_seated_token(client, ws_connect):
 def test_start_game_on_unknown_lobby_is_404_even_with_token(client):
     r = client.post("/api/lobby/nope/game", params={"token": "tok-a"})
     assert r.status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# Lobby lifecycle: an emptied lobby survives a reconnect grace period (same
+# game, same seat); lobbies nobody joins expire.
+# ---------------------------------------------------------------------------
+
+
+def test_reconnect_within_grace_resumes_game_and_seat(client, clock, ws_move):
+    client.post("/api/lobby", params={"name": "resume"})
+    with (
+        client.websocket_connect("/api/lobby/resume/ws?token=tok-white") as white,
+        client.websocket_connect("/api/lobby/resume/ws?token=tok-black") as black,
+    ):
+        assert white.receive_json() == {"color": "white"}
+        assert black.receive_json() == {"color": "black"}
+        game_id = _start_game(client, "resume")
+        assert ws_move(white, game_id, (4, 1), (4, 3))["ok"] is True
+    # Both gone: the lobby is empty but kept.
+    assert _lobby_entry(client, "resume")["state"] == "in_progress"
+    clock.advance(api.lobbies.reconnect_grace - 1)
+
+    with client.websocket_connect("/api/lobby/resume/ws?token=tok-black") as black:
+        assert black.receive_json() == {"color": "black"}
+        state = black.receive_json()
+        assert state["game_id"] == game_id
+        assert state["version"] == 1
+        assert state["board"][3][4] == {"name": "Pawn", "owner": "white"}
+        clock.advance(10 * api.lobbies.reconnect_grace)  # connected: never expires
+        assert _lobby_entry(client, "resume") is not None
+    assert client.get("/api/lobby/resume").json()["game_id"] == game_id
+
+
+def test_seat_is_reserved_for_disconnected_player_during_game(client, ws_connect):
+    client.post("/api/lobby", params={"name": "reserve"})
+    ws_connect("reserve", token="tok-white").receive_json()
+    with client.websocket_connect("/api/lobby/reserve/ws?token=tok-black") as b:
+        assert b.receive_json() == {"color": "black"}
+        _start_game(client, "reserve")
+    assert ws_connect("reserve", token="tok-new").receive_json() == {
+        "color": "spectator"
+    }
+    assert ws_connect("reserve", token="tok-black").receive_json() == {"color": "black"}
+
+
+def test_empty_lobby_is_removed_after_grace(client, clock):
+    with client.websocket_connect("/api/lobby/gone/ws?token=t") as ws:
+        ws.receive_json()
+    clock.advance(api.lobbies.reconnect_grace - 1)
+    assert _lobby_entry(client, "gone") is not None
+    clock.advance(1)
+    assert _lobby_entry(client, "gone") is None
+    assert client.get("/api/lobby/gone").status_code == 404
+
+
+def test_rejoin_after_grace_gets_a_fresh_lobby(client, clock, ws_connect):
+    client.post("/api/lobby", params={"name": "fresh"})
+    with client.websocket_connect("/api/lobby/fresh/ws?token=t") as ws:
+        ws.receive_json()
+        _start_game(client, "fresh", token="t")
+    clock.advance(api.lobbies.reconnect_grace)
+    ws = ws_connect("fresh", token="someone-else")
+    assert ws.receive_json() == {"color": "white"}
+    assert client.get("/api/lobby/fresh").json()["game_id"] is None
+
+
+def test_expired_name_can_be_created_again(client, clock):
+    client.post("/api/lobby", params={"name": "again"})
+    assert client.post("/api/lobby", params={"name": "again"}).status_code == 409
+    clock.advance(api.lobbies.unjoined_ttl)
+    assert client.post("/api/lobby", params={"name": "again"}).status_code == 200
+
+
+def test_joined_lobby_does_not_use_unjoined_ttl(client, clock, ws_connect):
+    client.post("/api/lobby", params={"name": "busy"})
+    ws_connect("busy", token="tok").receive_json()
+    clock.advance(api.lobbies.unjoined_ttl * 2)
+    assert _lobby_entry(client, "busy") is not None
+
+
+async def test_background_sweeper_removes_expired_lobbies(monkeypatch):
+    fake = {"now": 0.0}
+    monkeypatch.setattr(api.lobbies, "clock", lambda: fake["now"])
+    api.lobbies.create("idle")
+    task = asyncio.create_task(api.run_lobby_sweeper(interval=0.001))
+    try:
+        await asyncio.sleep(0.01)
+        assert api.lobbies.get("idle") is not None
+        fake["now"] = api.lobbies.unjoined_ttl
+        for _ in range(100):
+            if api.lobbies.get("idle") is None:
+                break
+            await asyncio.sleep(0.001)
+        assert api.lobbies.get("idle") is None
+    finally:
+        task.cancel()

@@ -414,13 +414,16 @@ class Lobby:
 
     _SLOTS = ("white", "black")
 
-    def __init__(self, name: str):
+    def __init__(self, name: str, created_at: float = 0.0):
         self.name = name
         self.game: ActiveGame | None = None
         self._seats: dict[str, str] = {}  # colour -> token holding it
-        self._live: Counter[str | None] = (
-            Counter()
-        )  # token (None: anonymous) -> sockets
+        # token (None: anonymous) -> number of live connections
+        self._live: Counter[str | None] = Counter()
+        # Lifecycle (see LobbyService.sweep), in the LobbyService clock's units.
+        self.created_at = created_at
+        self.ever_joined = False
+        self.empty_since: float | None = created_at  # None while connected
 
     def color_of(self, token: str | None) -> str:
         """The seat `token` holds, or "spectator"."""
@@ -462,15 +465,22 @@ class Lobby:
         """Register a live connection for `token` and return its colour."""
         color = self.assign_color(token)
         self._live[token or None] += 1
+        self.ever_joined = True
+        self.empty_since = None
         return color
 
-    def disconnect(self, token: str | None) -> None:
-        """Unregister one live connection of `token` (seats are kept)."""
+    def disconnect(self, token: str | None, now: float = 0.0) -> None:
+        """Unregister one live connection of `token` (seats are kept).
+
+        `now` is recorded as the moment the lobby became empty, if it did.
+        """
         key = token or None
         if self._live[key] > 1:
             self._live[key] -= 1
         else:
             self._live.pop(key, None)
+        if not self._live and self.empty_since is None:
+            self.empty_since = now
 
     def connection_count(self) -> int:
         return sum(self._live.values())
