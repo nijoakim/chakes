@@ -40,7 +40,7 @@ from chakes.backend.services import (
     InvalidLobbyNameError,
     LobbyExistsError,
     LobbyService,
-    MoveNotAllowedError,
+    MoveRejectedError,
 )
 from chakes.backend.catalog import game_types_payload, piece_guide
 
@@ -221,12 +221,12 @@ async def _handle_move(ws: WebSocket, lobby: str, color: str, msg: MoveMessage) 
     client_move_id = msg.client_move_id
     try:
         game = chakes.move(lobby, msg.game_id, move, color=color)
-    except MoveNotAllowedError:
+    except MoveRejectedError as e:
         await ws.send_json(
             {
                 "type": "move_result",
                 "ok": False,
-                "error": "not_your_piece",
+                "error": e.code,
                 "client_move_id": client_move_id,
             }
         )

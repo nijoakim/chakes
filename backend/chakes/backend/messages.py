@@ -28,6 +28,7 @@ class GameStateMessage(BaseModel):
     cooldowns: list[list[float]]
     max_cooldowns: dict[str, float] | None = None
     piece_names: list[str] | None = None
+    promotion_pieces: list[str] | None = None  # sent with the other immutables
     game_id: str
     version: int
     winner: str | None = (
@@ -62,6 +63,9 @@ class GameStateMessage(BaseModel):
             cooldowns=game.serialize_cooldowns(),
             max_cooldowns=dict(game.max_cooldowns) if include_immutables else None,
             piece_names=list(game.piece_names) if include_immutables else None,
+            promotion_pieces=list(game.promotion_pieces)
+            if include_immutables
+            else None,
             game_id=str(game.id),
             version=game.version,
             winner=winner,

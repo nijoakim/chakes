@@ -1,5 +1,6 @@
 """Regression tests for bugs found in review (one section per bug)."""
 
+import logging
 from typing import cast
 from urllib.parse import quote
 
@@ -19,7 +20,13 @@ from chakes.backend.models import (
     compute_snapshot,
     summarize,
 )
-from chakes.backend.services import ChakesService, ConnectionManager, LobbyService
+from chakes.backend.services import (
+    ChakesService,
+    ConnectionManager,
+    EngineError,
+    InvalidPromotionError,
+    LobbyService,
+)
 from chakes.engine.engine import Board, Player, Pos as EnginePos
 
 
@@ -225,3 +232,157 @@ def test_promoted_piece_gets_the_configured_cooldown():
     queen = game.state.piece_at(EnginePos(0, 7))
     assert queen is not None and queen.name == "Queen"
     assert queen.value == 7
+
+
+# ---------------------------------------------------------------------------
+# Moves after the game is decided are rejected with game_over.
+# ---------------------------------------------------------------------------
+
+
+def _start_game(client, name: str, token: str = "tok-white") -> str:
+    r = client.post(f"/api/lobby/{name}/game", params={"token": token})
+    assert r.status_code == 200, r.text
+    game_id: str = r.json()["game_id"]
+    return game_id
+
+
+@pytest.mark.parametrize("winner", [Player.WHITE, Player.NEUTRAL])
+def test_move_after_game_over_is_rejected(client, seated, ws_move, winner):
+    client.post("/api/lobby", params={"name": "over"})
+    white, _ = seated("over")
+    game_id = _start_game(client, "over")
+    game = api.lobbies["over"].game
+    assert game is not None
+    game.record_winner(winner)
+
+    result = ws_move(white, game_id, (4, 1), (4, 3))
+
+    assert result == {
+        "type": "move_result",
+        "ok": False,
+        "error": "game_over",
+        "client_move_id": None,
+    }
+    assert game.state.piece_at(EnginePos(4, 1)) is not None
+    assert game.state.piece_at(EnginePos(4, 3)) is None
+    assert game.version == 0
+
+
+# ---------------------------------------------------------------------------
+# Promotion: the server lists the promotable pieces and rejects anything else
+# (a bogus name used to corrupt the board and break serialization).
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("game_type", "expected"),
+    [
+        ("orthodox", ["Queen", "Rook", "Bishop", "Knight"]),
+        ("chess960", ["Queen", "Rook", "Bishop", "Knight"]),
+        ("berolina", ["Queen", "Rook", "Bishop", "Knight"]),
+        ("anti_king", ["Queen", "Rook", "Bishop", "Knight"]),
+        ("knighted", ["Queen", "Rook", "Bishop", "Knight", "Archbishop", "Chancellor"]),
+    ],
+)
+def test_promotion_pieces_per_game_type(game_type, expected):
+    game = ActiveGame(GameDef(game_type=game_type))
+    assert game.promotion_pieces == expected
+    msg = GameStateMessage.from_active_game(game)
+    assert msg.promotion_pieces == expected
+
+
+def test_promotion_pieces_only_sent_with_immutables():
+    game = ActiveGame(GameDef())
+    msg = GameStateMessage.from_active_game(
+        game, include_immutables=False, include_legal_moves=False
+    )
+    assert "promotion_pieces" not in msg.model_dump(exclude_none=True)
+
+
+@pytest.mark.parametrize(
+    "bad", ["Bogus", "King", "Anti-King", "Pawn", "Berolina Pawn", "Archbishop"]
+)
+def test_invalid_promotion_is_rejected_and_board_untouched(bad):
+    svc, game = _promotion_game()
+    move = MoveRequest(src=Pos(x=0, y=6), dst=Pos(x=0, y=7), promotion=bad)
+    with pytest.raises(InvalidPromotionError):
+        svc.move("promo", game.id, move, color="white")
+    pawn = game.state.piece_at(EnginePos(0, 6))
+    assert pawn is not None and pawn.name == "Pawn"
+    assert game.version == 0
+    GameStateMessage.from_active_game(game).model_dump_json()  # still serializes
+
+
+@pytest.mark.parametrize(
+    ("promotion", "expected"), [("Rook", "Rook"), ("Knight", "Knight"), ("", "Queen")]
+)
+def test_valid_promotion_is_applied(promotion, expected):
+    svc, game = _promotion_game()
+    move = MoveRequest(src=Pos(x=0, y=6), dst=Pos(x=0, y=7), promotion=promotion)
+    assert svc.move("promo", game.id, move, color="white") is game
+    promoted = game.state.piece_at(EnginePos(0, 7))
+    assert promoted is not None and promoted.name == expected
+
+
+def test_ws_invalid_promotion_reply(client, seated):
+    client.post("/api/lobby", params={"name": "promo-ws"})
+    white, _ = seated("promo-ws")
+    game_id = _start_game(client, "promo-ws")
+    white.receive_json()  # game state broadcast
+    white.send_json(
+        {
+            "type": "move",
+            "game_id": game_id,
+            "src": {"x": 4, "y": 1},
+            "dst": {"x": 4, "y": 3},
+            "promotion": "Bogus",
+            "client_move_id": "c1",
+        }
+    )
+    assert white.receive_json() == {
+        "type": "move_result",
+        "ok": False,
+        "error": "invalid_promotion",
+        "client_move_id": "c1",
+    }
+    assert client.get("/api/lobby").status_code == 200
+
+
+# ---------------------------------------------------------------------------
+# An unexpected engine exception is reported as engine_error and the board
+# is restored.
+# ---------------------------------------------------------------------------
+
+
+def test_engine_exception_is_reported_and_board_restored(caplog, monkeypatch):
+    svc, game = _promotion_game()
+
+    def broken(src, dst, info=""):
+        game.state.remove_piece_at(src)  # mutate, then fail half-way
+        raise KeyError("engine bug")
+
+    monkeypatch.setattr(game.state, "move_piece", broken)
+    move = MoveRequest(src=Pos(x=0, y=6), dst=Pos(x=0, y=5))
+    with caplog.at_level(logging.ERROR, logger="chakes.backend.services"):
+        with pytest.raises(EngineError):
+            svc.move("promo", game.id, move, color="white")
+    assert game.state.piece_at(EnginePos(0, 6)) is not None
+    assert game.version == 0
+    assert any(r.exc_info for r in caplog.records)
+
+
+def test_ws_engine_exception_reply(client, seated, ws_move, monkeypatch):
+    client.post("/api/lobby", params={"name": "boom"})
+    white, _ = seated("boom")
+    game_id = _start_game(client, "boom")
+    game = api.lobbies["boom"].game
+    assert game is not None
+
+    def broken(src, dst, info=""):
+        raise RuntimeError("engine bug")
+
+    monkeypatch.setattr(game.state, "move_piece", broken)
+    result = ws_move(white, game_id, (4, 1), (4, 3))
+    assert result["ok"] is False
+    assert result["error"] == "engine_error"
+    assert game.version == 0

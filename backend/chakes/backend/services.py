@@ -1,5 +1,6 @@
 import logging
 import uuid
+from copy import deepcopy
 from collections.abc import ValuesView
 from dataclasses import dataclass
 
@@ -27,8 +28,34 @@ class InvalidLobbyNameError(ValueError):
     """Raised by LobbyService.create when the requested name is not acceptable."""
 
 
-class MoveNotAllowedError(Exception):
-    """Raised by ChakesService.move when the mover does not own the piece."""
+class MoveRejectedError(Exception):
+    """A move ChakesService.move refused; `code` is the move_result error."""
+
+    code = "rejected"
+
+
+class MoveNotAllowedError(MoveRejectedError):
+    """The mover does not own the piece."""
+
+    code = "not_your_piece"
+
+
+class GameOverError(MoveRejectedError):
+    """The game already has a winner (or is drawn)."""
+
+    code = "game_over"
+
+
+class InvalidPromotionError(MoveRejectedError):
+    """`promotion` names a piece this game's pawns cannot promote to."""
+
+    code = "invalid_promotion"
+
+
+class EngineError(MoveRejectedError):
+    """The engine failed unexpectedly; the board was restored."""
+
+    code = "engine_error"
 
 
 _COLOR_PLAYERS = {"white": Player.WHITE, "black": Player.BLACK}
@@ -160,30 +187,44 @@ class ChakesService:
         """Validate and apply a move on behalf of a connection seated as `color`,
         bumping the game version on success.
 
-        Raises ValueError if the game is not found and MoveNotAllowedError if
-        `color` does not own the piece on the source square (spectators own
-        nothing). Returns None for an illegal move (including an empty source).
+        Raises ValueError if the game is not found, and a MoveRejectedError
+        subclass if the game is over, `color` does not own the piece on the
+        source square (spectators own nothing), the promotion is not one of
+        the game's promotion_pieces, or the engine fails unexpectedly (the
+        board is then restored). Returns None for an illegal move (including
+        an empty source).
 
         Deliberately does no snapshot / winner detection: that is the caller's
         job (see api._push_legal_moves), so the move path stays cheap.
         """
         game = self.get_game(lobby_name, game_id)
-        piece = game.state.piece_at(EnginePos(move.src.x, move.src.y))
+        if game.winner is not None:
+            raise GameOverError(f"game is over ({game.winner})")
+        src = EnginePos(move.src.x, move.src.y)
+        dst = EnginePos(move.dst.x, move.dst.y)
+        piece = game.state.piece_at(src)
         if piece is not None and piece.owner != _COLOR_PLAYERS.get(color):
             raise MoveNotAllowedError(
                 f"{color} may not move {piece.owner.name.lower()}'s piece"
             )
+        # An unknown name would make the engine rename the pawn and then fail
+        # on piece_defs lookup, corrupting the board. "" means the default.
+        if move.promotion and move.promotion not in game.promotion_pieces:
+            raise InvalidPromotionError(f"cannot promote to {move.promotion!r}")
+        # Cheap next to the engine's own legality check (one board copy per
+        # candidate square), and lets an engine failure leave no trace.
+        backup = deepcopy(game.state)
         try:
-            game.state.move_piece(
-                EnginePos(move.src.x, move.src.y),
-                EnginePos(move.dst.x, move.dst.y),
-                info=move.promotion or "",
-            )
+            game.state.move_piece(src, dst, info=move.promotion or "")
         except ValueError:
-            return None
-        if (
-            moved := game.state.piece_at(EnginePos(move.dst.x, move.dst.y))
-        ) is not None:
+            return None  # illegal move: the engine rejects before mutating
+        except Exception as e:
+            game.state = backup
+            logger.exception(
+                "Engine failed on move %s->%s in lobby %r", src, dst, lobby_name
+            )
+            raise EngineError(str(e)) from e
+        if (moved := game.state.piece_at(dst)) is not None:
             game.apply_cooldown_override(moved)  # e.g. after a promotion
         game.bump_version()
         return game

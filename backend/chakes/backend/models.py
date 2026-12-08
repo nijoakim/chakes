@@ -250,6 +250,37 @@ def game_type_piece_names(game_type: str) -> tuple[str, ...]:
     return tuple(piece_names_on(new_board(game_type)))
 
 
+# The engine's royal pieces: they may not be captured and drive check /
+# anti-check (Piece._legal_moves_special, Board.is_in_check, is_in_anti_check).
+ROYAL_PIECES = frozenset({"King", "Anti-King"})
+_PROMOTION_ORDER = ("Queen", "Rook", "Bishop", "Knight")
+
+
+def is_pawn(name: str) -> bool:
+    """The engine's own promotion rule: any piece with 'Pawn' in its name promotes."""
+    return "Pawn" in name
+
+
+def promotion_pieces(piece_names: list[str]) -> list[str]:
+    """Pieces of a game a pawn may promote to, conventional ones first.
+
+    The engine promotes to whatever piece_defs name it is given (Piece._move_special),
+    so the choice is limited here to the game's own non-pawn, non-royal pieces:
+    Queen, Rook, Bishop, Knight, then any others alphabetically.
+    """
+    candidates = {
+        n
+        for n in piece_names
+        if n in engine_piece_defs and not is_pawn(n) and n not in ROYAL_PIECES
+    }
+
+    def rank(name: str) -> tuple[int, str]:
+        order = _PROMOTION_ORDER.index(name) if name in _PROMOTION_ORDER else None
+        return (len(_PROMOTION_ORDER) if order is None else order, name)
+
+    return sorted(candidates, key=rank)
+
+
 # --- Snapshot (pure functions of a Board, safe to run on a copy in a thread) ---
 
 
@@ -318,6 +349,7 @@ class ActiveGame:
         # Immutable per game: fixed at creation (promotions may later add or
         # remove names on the board, but the game's piece set does not change).
         self.piece_names: list[str] = piece_names_on(self.state)
+        self.promotion_pieces: list[str] = promotion_pieces(self.piece_names)
         overrides = game_def.cooldowns or {}
         self.max_cooldowns: dict[str, float] = {
             name: float(overrides.get(name, engine_piece_defs[name][0]))
