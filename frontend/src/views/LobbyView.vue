@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useCatalogStore } from '@/stores/catalog'
 import { useGameStore } from '@/stores/game'
+import { useCopyToClipboard } from '@/composables/useCopyToClipboard'
 import { useKeyboardShortcuts } from '@/composables/useKeyboardShortcuts'
 import { describeError, listLobbies } from '@/services/api'
 import type { GameSettings } from '@/chakes/types'
@@ -45,7 +46,6 @@ onMounted(async () => {
 
 onUnmounted(() => {
   game.disconnect()
-  clearTimeout(copiedTimer)
 })
 
 useKeyboardShortcuts({ Escape: () => game.deselect() })
@@ -141,20 +141,7 @@ const connectionNotice = computed(() => {
 const ROLE_LABELS = { white: 'You are White', black: 'You are Black', spectator: 'Spectating' } as const
 const roleLabel = computed(() => (role.value ? ROLE_LABELS[role.value] : ''))
 
-const COPIED_FEEDBACK_MS = 1500
-const copied = ref(false)
-let copiedTimer: ReturnType<typeof setTimeout> | undefined
-
-async function copyLobbyLink() {
-  try {
-    await navigator.clipboard.writeText(lobbyUrl.value)
-  } catch {
-    return // clipboard unavailable (e.g. insecure context or permission denied)
-  }
-  copied.value = true
-  clearTimeout(copiedTimer)
-  copiedTimer = setTimeout(() => { copied.value = false }, COPIED_FEEDBACK_MS)
-}
+const { copied, copy } = useCopyToClipboard()
 </script>
 
 <template>
@@ -178,7 +165,7 @@ async function copyLobbyLink() {
           :class="{ copied }"
           aria-label="Copy lobby link"
           title="Copy lobby link"
-          @click="copyLobbyLink"
+          @click="copy(lobbyUrl)"
         >
           {{ copied ? 'Copied' : 'Copy link' }}
         </button>
