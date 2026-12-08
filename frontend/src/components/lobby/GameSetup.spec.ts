@@ -1,0 +1,234 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { ApiError } from '@/services/api'
+import * as catalogApi from '@/services/catalogApi'
+import type { InitialBoardResponse, PieceDef } from '@/services/types'
+import type { GameTypesResponse, PieceGuide } from '@/services/catalogTypes'
+import type { GameSettings } from '@/chakes/types'
+import GameSetup from './GameSetup.vue'
+
+vi.mock('@/services/catalogApi', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/services/catalogApi')>()
+  return {
+    ...actual,
+    getGameTypesInfo: vi.fn(),
+    getPieceDefs: vi.fn(),
+    getPieceGuide: vi.fn(),
+    getSetupPreview: vi.fn(),
+  }
+})
+
+const api = vi.mocked(catalogApi)
+
+function deferred<T>() {
+  let resolve!: (v: T) => void
+  let reject!: (e: unknown) => void
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej })
+  return { promise, resolve, reject }
+}
+
+const TYPES: GameTypesResponse = {
+  game_types: [
+    { id: 'orthodox', name: 'Orthodox' },
+    { id: 'capablanca', name: 'Capablanca' },
+  ],
+  options: { cooldown: 'Pieces rest after moving.' },
+}
+
+const PIECES: Record<string, PieceDef[]> = {
+  orthodox: [
+    { name: 'Rook', default_cooldown: 3 },
+    { name: 'Knight', default_cooldown: 3 },
+  ],
+  capablanca: [
+    { name: 'Rook', default_cooldown: 3 },
+    { name: 'Archbishop', default_cooldown: 3 },
+  ],
+}
+
+const BOARD: InitialBoardResponse = {
+  board: [[{ name: 'Rook', owner: 'white' } as never, null], [null, null]],
+  size_x: 2,
+  size_y: 2,
+}
+
+function guideFor(name: string): PieceGuide {
+  return { name, default_cooldown: 3, notes: '', movement: { size: 5, origin: { x: 2, y: 2 }, squares: [], hurdles: [] } }
+}
+
+let wrapper: VueWrapper | null = null
+
+function mountSetup(props: { initialSettings?: GameSettings } = {}) {
+  wrapper = mount(GameSetup, { props, attachTo: document.body })
+  return wrapper
+}
+
+const startButton = (w: VueWrapper) => w.get('button.start-btn')
+const startEvents = (w: VueWrapper) => (w.emitted('start') ?? []) as [GameSettings][]
+const pieceNames = (w: VueWrapper) => w.findAll('.cooldown-table .piece-name').map((n) => n.text())
+
+beforeEach(() => {
+  setActivePinia(createPinia())
+  vi.resetAllMocks()
+  api.getGameTypesInfo.mockResolvedValue(TYPES)
+  api.getPieceDefs.mockImplementation(async (gt) => PIECES[gt] ?? [])
+  api.getSetupPreview.mockResolvedValue(BOARD)
+  api.getPieceGuide.mockImplementation(async (gt) => (PIECES[gt] ?? []).map((p) => guideFor(p.name)))
+})
+
+afterEach(() => {
+  wrapper?.unmount()
+  wrapper = null
+})
+
+describe('GameSetup', () => {
+  it('lists the variant pieces and starts with their cooldowns', async () => {
+    const w = mountSetup()
+    await flushPromises()
+    expect(w.findAll('[role="radiogroup"] input[type="radio"]')).toHaveLength(2)
+    expect(pieceNames(w)).toEqual(['Knight', 'Rook'])
+    expect(startButton(w).attributes('disabled')).toBeUndefined()
+
+    await startButton(w).trigger('click')
+    expect(startEvents(w)).toEqual([[{ gameType: 'orthodox', cooldowns: { Knight: 3, Rook: 3 }, upsideDown: false }]])
+  })
+
+  it('restores the initial settings', async () => {
+    const w = mountSetup({ initialSettings: { gameType: 'orthodox', cooldowns: { Knight: 2, Rook: 6 }, upsideDown: true } })
+    await flushPromises()
+    await startButton(w).trigger('click')
+    expect(startEvents(w)[0]![0]).toEqual({ gameType: 'orthodox', cooldowns: { Knight: 2, Rook: 6 }, upsideDown: true })
+    expect(api.getSetupPreview).toHaveBeenCalledWith('orthodox', true)
+  })
+
+  it('shows loading and keeps Start disabled until the pieces arrive', async () => {
+    const pending = deferred<PieceDef[]>()
+    api.getPieceDefs.mockReturnValueOnce(pending.promise)
+    const w = mountSetup()
+    await flushPromises()
+    expect(w.text()).toContain('Loading pieces…')
+    expect(startButton(w).attributes('disabled')).toBeDefined()
+    await startButton(w).trigger('click')
+    expect(startEvents(w)).toHaveLength(0)
+
+    pending.resolve(PIECES.orthodox!)
+    await flushPromises()
+    expect(pieceNames(w)).toEqual(['Knight', 'Rook'])
+    expect(startButton(w).attributes('disabled')).toBeUndefined()
+  })
+
+  it('shows an error with a retry when the pieces fail to load', async () => {
+    api.getPieceDefs.mockRejectedValueOnce(new ApiError('GET failed', 422, 'Unknown game type: orthodox'))
+    const w = mountSetup()
+    await flushPromises()
+    const alert = w.get('.cooldown-card [role="alert"]')
+    expect(alert.text()).toContain('Unknown game type: orthodox')
+    expect(startButton(w).attributes('disabled')).toBeDefined()
+
+    await alert.get('button').trigger('click')
+    await flushPromises()
+    expect(w.find('.cooldown-card [role="alert"]').exists()).toBe(false)
+    expect(pieceNames(w)).toEqual(['Knight', 'Rook'])
+    expect(startButton(w).attributes('disabled')).toBeUndefined()
+  })
+
+  it('only sends cooldowns of the selected variant after a quick switch (stale defs bug)', async () => {
+    const w = mountSetup()
+    await flushPromises()
+
+    const slow = deferred<PieceDef[]>()
+    api.getPieceDefs.mockReturnValueOnce(slow.promise)
+    await w.get('input[value="capablanca"]').setValue(true)
+    // The previous variant's pieces are still listed, but Start must not use them.
+    expect(startButton(w).attributes('disabled')).toBeDefined()
+    await startButton(w).trigger('click')
+    expect(startEvents(w)).toHaveLength(0)
+
+    slow.resolve(PIECES.capablanca!)
+    await flushPromises()
+    await startButton(w).trigger('click')
+    expect(startEvents(w)).toEqual([[{ gameType: 'capablanca', cooldowns: { Archbishop: 3, Rook: 3 }, upsideDown: false }]])
+  })
+
+  it('ignores out-of-order responses when the variant changes quickly', async () => {
+    const w = mountSetup()
+    await flushPromises()
+
+    const capa = deferred<PieceDef[]>()
+    const ortho = deferred<PieceDef[]>()
+    api.getPieceDefs.mockReturnValueOnce(capa.promise).mockReturnValueOnce(ortho.promise)
+    await w.get('input[value="capablanca"]').setValue(true)
+    await w.get('input[value="orthodox"]').setValue(true)
+
+    ortho.resolve(PIECES.orthodox!)
+    await flushPromises()
+    capa.resolve(PIECES.capablanca!) // late answer for a variant no longer selected
+    await flushPromises()
+
+    expect(pieceNames(w)).toEqual(['Knight', 'Rook'])
+    await startButton(w).trigger('click')
+    expect(startEvents(w)[0]![0]).toMatchObject({ gameType: 'orthodox', cooldowns: { Knight: 3, Rook: 3 } })
+  })
+
+  it('shows an error with a retry for the preview', async () => {
+    api.getSetupPreview.mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    const w = mountSetup()
+    await flushPromises()
+    const alert = w.get('.preview-card [role="alert"]')
+    expect(alert.text()).toMatch(/could not be loaded/)
+    // The preview is informational: Start still works.
+    expect(startButton(w).attributes('disabled')).toBeUndefined()
+
+    await alert.get('button').trigger('click')
+    await flushPromises()
+    expect(w.find('.preview-card [role="alert"]').exists()).toBe(false)
+    expect(w.find('.preview-card .board-preview').exists()).toBe(true)
+  })
+
+  it('shows an error with a retry when the variants fail to load', async () => {
+    api.getGameTypesInfo.mockRejectedValueOnce(new ApiError('GET failed', 500, 'Internal error'))
+    const w = mountSetup()
+    await flushPromises()
+    const alert = w.get('.variant-card [role="alert"]')
+    expect(alert.text()).toContain('Internal error')
+    expect(w.find('[role="radiogroup"]').exists()).toBe(false)
+
+    await alert.get('button').trigger('click')
+    await flushPromises()
+    expect(w.find('.variant-card [role="alert"]').exists()).toBe(false)
+    expect(w.findAll('[role="radiogroup"] input')).toHaveLength(2)
+  })
+
+  it('moves every piece with the base, keeping overrides as offsets', async () => {
+    const w = mountSetup()
+    await flushPromises()
+    const rook = w.get('input[aria-label="Rook cooldown in seconds"]')
+    await rook.setValue('5') // base 3 -> offset +2
+    await rook.trigger('change')
+    await w.get('button[aria-label="Increase base cooldown"]').trigger('click')
+    expect((rook.element as HTMLInputElement).value).toBe('6')
+    expect(w.get('input[aria-label="Knight cooldown in seconds"]').element).toHaveProperty('value', '4')
+    await startButton(w).trigger('click')
+    expect(startEvents(w)[0]![0].cooldowns).toEqual({ Knight: 4, Rook: 6 })
+  })
+
+  it('shows the guide of the selected piece', async () => {
+    const w = mountSetup()
+    await flushPromises()
+    expect(w.get('#setup-guide-heading').text()).toBe('How the Knight moves')
+    await w.findAll('.piece-btn')[1]!.trigger('click')
+    expect(w.get('#setup-guide-heading').text()).toBe('How the Rook moves')
+  })
+
+  it('shows an error with a retry when the piece guide fails to load', async () => {
+    api.getPieceGuide.mockRejectedValueOnce(new ApiError('GET failed', 503, 'Try again later'))
+    const w = mountSetup()
+    await flushPromises()
+    const alert = w.get('.guide-card [role="alert"]')
+    expect(alert.text()).toContain('Try again later')
+    await alert.get('button').trigger('click')
+    await flushPromises()
+    expect(w.get('#setup-guide-heading').text()).toBe('How the Knight moves')
+  })
+})
