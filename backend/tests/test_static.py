@@ -82,3 +82,7 @@ def test_unknown_api_route_is_404_not_index(static_app):
     status, body = _get(static_app, "/api/does-not-exist")
     assert status == 404
     assert body != b"INDEX"
+
+
+def test_nul_byte_in_path_serves_index_not_500(static_app):
+    assert _get(static_app, "/a\x00b") == (200, b"INDEX")

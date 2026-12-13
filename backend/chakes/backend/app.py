@@ -77,9 +77,12 @@ def mount_frontend(app: FastAPI, static_dir: Path) -> None:
         if path == "api" or path.startswith("api/"):
             raise HTTPException(status_code=404, detail="Not Found")
         # Serve the actual file if it exists (e.g. favicon.ico)
-        file = (root / path).resolve()
-        if file.is_relative_to(root) and file.is_file():
-            return FileResponse(file)
+        try:
+            file = (root / path).resolve()
+            if file.is_relative_to(root) and file.is_file():
+                return FileResponse(file)
+        except (OSError, ValueError):  # e.g. an embedded NUL byte ("/%00")
+            pass
         return FileResponse(index_html)
 
 
