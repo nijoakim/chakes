@@ -610,3 +610,29 @@ def test_dot_segment_lobby_names_are_rejected(client, name):
     with such a name could never be opened by link."""
     r = client.post("/api/lobby", params={"name": name})
     assert r.status_code == 422
+
+
+def test_lobby_state_is_only_touched_on_the_event_loop(client, monkeypatch):
+    """Lobby bookkeeping (sweep, create, get) is shared with the WebSocket
+    handlers, which run on the event loop. A plain `def` route would run in
+    FastAPI's threadpool and race them (e.g. a sweep removing a lobby a player
+    just reconnected to, or iterating a Counter the loop is mutating)."""
+    off_loop: list[str] = []
+    original_sweep = api.lobbies.sweep
+
+    def checked_sweep() -> None:
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            off_loop.append("sweep")
+        original_sweep()
+
+    monkeypatch.setattr(api.lobbies, "sweep", checked_sweep)
+    assert client.post("/api/lobby", params={"name": "loop-check"}).status_code == 200
+    assert client.get("/api/lobby").status_code == 200
+    assert client.get("/api/lobby/loop-check").status_code == 200
+    assert (
+        client.post("/api/lobby/loop-check/game", params={"token": "x"}).status_code
+        == 403
+    )
+    assert off_loop == []

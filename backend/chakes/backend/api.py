@@ -214,7 +214,7 @@ def piece_defs_list(game_type: str | None = None) -> dict[str, Any]:
 
 
 @router.get("/lobby")
-def lobby_list() -> dict[str, Any]:
+async def lobby_list() -> dict[str, Any]:
     return {
         "server_name": SERVER_NAME,
         "lobbies": [summarize(lob, SERVER_NAME) for lob in lobbies.values()],
@@ -222,7 +222,7 @@ def lobby_list() -> dict[str, Any]:
 
 
 @router.post("/lobby")
-def lobby_create(name: str | None = None) -> dict[str, str]:
+async def lobby_create(name: str | None = None) -> dict[str, str]:
     try:
         lobby = lobbies.create(name)
     except InvalidLobbyNameError as e:
@@ -239,7 +239,7 @@ def _lobby_not_found(name: str) -> HTTPException:
 
 
 @router.get("/lobby/{name}")
-def lobby_get(name: str) -> dict[str, str | None]:
+async def lobby_get(name: str) -> dict[str, str | None]:
     lobbies.sweep()
     lobby = lobbies.get(name)
     if lobby is None:
