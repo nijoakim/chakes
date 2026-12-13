@@ -772,7 +772,7 @@ const warnings = computed(() => {
 /* Phones. */
 @media (max-width: 600px) {
   .variant-editor {
-    padding: 0 0 64px; /* room to scroll past the floating sound control */
+    padding: 0 0 16px;
     gap: 12px;
   }
   .wide-only { display: none; }
