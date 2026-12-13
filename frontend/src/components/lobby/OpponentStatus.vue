@@ -96,11 +96,16 @@ watch([opponentJoined, loaded], ([j, l]) => { joined.value = l ? j : null }, { i
       <li
         v-if="spectators > 0"
         class="spectators"
-        role="status"
+        aria-hidden="true"
       >
         {{ spectators }} watching
       </li>
     </ul>
+    <!-- Always present, so screen readers announce the first spectator too. -->
+    <span
+      class="visually-hidden"
+      role="status"
+    >{{ spectators > 0 ? `${spectators} watching` : '' }}</span>
     <div class="invite">
       <span class="invite-label">
         {{ opponentJoined ? 'Invite spectators with this link' : 'Send your opponent this link' }}
@@ -212,6 +217,15 @@ watch([opponentJoined, loaded], ([j, l]) => { joined.value = l ? j : null }, { i
 }
 @media (prefers-reduced-motion: reduce) {
   .dot { animation: none; }
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
 }
 
 /* ---- Invite link ------------------------------------------------------- */
