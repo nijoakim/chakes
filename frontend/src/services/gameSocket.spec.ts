@@ -20,7 +20,7 @@ describe('GameSocket', () => {
     vi.useFakeTimers()
     vi.stubGlobal('WebSocket', MockWebSocket)
     MockWebSocket.reset()
-    socket = new GameSocket({ baseDelayMs: 500, maxDelayMs: 10_000 })
+    socket = new GameSocket({ baseDelayMs: 500, maxDelayMs: 10_000, stableAfterMs: 5_000 })
     states = []
     socket.on('connection', (s) => states.push(s))
   })
@@ -65,15 +65,35 @@ describe('GameSocket', () => {
     }
     expect(socket.connection.status).toBe('reconnecting')
 
-    // A successful retry resets the backoff.
+    // A retry that stays open long enough resets the backoff.
     vi.advanceTimersByTime(10_000)
     MockWebSocket.last.serverOpen()
     expect(socket.connection.status).toBe('open')
+    vi.advanceTimersByTime(5_000)
     MockWebSocket.last.serverClose(1001, 'Going away')
     expect(socket.connection).toEqual({ status: 'reconnecting', reason: 'Going away' })
     const before = MockWebSocket.instances.length
     vi.advanceTimersByTime(500)
     expect(MockWebSocket.instances.length).toBe(before + 1)
+  })
+
+  it('keeps backing off when the server accepts and then closes at once', () => {
+    // E.g. the server's handler fails on join and closes with 1011: opening
+    // alone must not reset the backoff, or every client retries every 500 ms.
+    socket.connect('l', 't')
+    MockWebSocket.last.serverOpen()
+    MockWebSocket.last.serverClose(1011)
+    const delays = [500, 1000, 2000, 4000, 8000, 10_000, 10_000]
+    for (const delay of delays) {
+      const before = MockWebSocket.instances.length
+      vi.advanceTimersByTime(delay - 1)
+      expect(MockWebSocket.instances.length).toBe(before)
+      vi.advanceTimersByTime(1)
+      expect(MockWebSocket.instances.length).toBe(before + 1)
+      MockWebSocket.last.serverOpen()
+      vi.advanceTimersByTime(100) // open briefly, well under stableAfterMs
+      MockWebSocket.last.serverClose(1011)
+    }
   })
 
   it('treats 4000-4999 closes as terminal', () => {

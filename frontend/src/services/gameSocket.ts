@@ -87,9 +87,16 @@ export interface ReconnectOptions {
   /** Delay before the first retry; doubles per failed attempt. */
   baseDelayMs: number
   maxDelayMs: number
+  /**
+   * How long a connection must stay open before the backoff resets. Merely
+   * opening is not enough: the server accepts first and may then close at
+   * once (e.g. 1011 when the handler fails), and resetting on open would
+   * make every client retry at baseDelayMs forever.
+   */
+  stableAfterMs: number
 }
 
-const DEFAULT_RECONNECT: ReconnectOptions = { baseDelayMs: 500, maxDelayMs: 10_000 }
+const DEFAULT_RECONNECT: ReconnectOptions = { baseDelayMs: 500, maxDelayMs: 10_000, stableAfterMs: 5_000 }
 
 /** Close codes the server uses for permanent refusals (e.g. 4400: invalid lobby name). */
 export function isTerminalCloseCode(code: number): boolean {
@@ -101,6 +108,8 @@ export class GameSocket {
   private listeners: { [E in keyof GameSocketEvents]?: Set<Listener<E>> } = {}
   private url: string | null = null
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null
+  /** Resets failedAttempts once the current connection has stayed open long enough. */
+  private stableTimer: ReturnType<typeof setTimeout> | null = null
   private failedAttempts = 0
   private state: ConnectionState = { status: 'idle', reason: null }
   /** The join message arrived and no game state has followed it yet. */
@@ -132,6 +141,7 @@ export class GameSocket {
   disconnect(): void {
     this.url = null
     this.clearReconnectTimer()
+    this.clearStableTimer()
     this.failedAttempts = 0
     this.closeSocket()
     this.setState({ status: 'idle', reason: null })
@@ -201,7 +211,11 @@ export class GameSocket {
     this.joinPending = false
     ws.onopen = () => {
       if (this.ws !== ws) return
-      this.failedAttempts = 0
+      this.clearStableTimer()
+      this.stableTimer = setTimeout(() => {
+        this.stableTimer = null
+        if (this.ws === ws) this.failedAttempts = 0
+      }, this.reconnect.stableAfterMs)
       this.setState({ status: 'open', reason: null })
     }
     ws.onmessage = (e) => {
@@ -211,6 +225,7 @@ export class GameSocket {
     ws.onerror = () => {}
     ws.onclose = (e) => {
       if (this.ws !== ws) return
+      this.clearStableTimer()
       this.ws = null
       this.handleClose(e, this.state.status === 'open')
     }
@@ -243,11 +258,17 @@ export class GameSocket {
     this.reconnectTimer = null
   }
 
+  private clearStableTimer(): void {
+    if (this.stableTimer !== null) clearTimeout(this.stableTimer)
+    this.stableTimer = null
+  }
+
   /** Close the current socket without it triggering a reconnect. */
   private closeSocket(): void {
     const ws = this.ws
     this.ws = null
     this.joinPending = false
+    this.clearStableTimer()
     if (!ws) return
     ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null
     try {
