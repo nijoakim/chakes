@@ -1,25 +1,24 @@
-// REST calls for the game-setup screen: game types with descriptions, per-piece
-// movement guides and the starting-position preview.
+// REST calls for the game-setup screen: game types with descriptions, piece
+// definitions, per-piece movement guides and the starting-position preview.
 
-import { ApiError } from './api'
-import type { InitialBoardResponse } from './types'
+import { fetchJson } from './api'
+import type { InitialBoardResponse, PieceDef } from './types'
 import type { GameTypesResponse, PieceGuide } from './catalogTypes'
 
-async function getJson<T>(url: string): Promise<T> {
-  const res = await fetch(url)
-  if (!res.ok) {
-    const detail = await res.text().catch(() => '')
-    throw new ApiError(`GET ${url} failed: ${res.status} ${res.statusText}`, res.status, detail)
-  }
-  return (await res.json()) as T
+export function getGameTypesInfo(): Promise<GameTypesResponse> {
+  return fetchJson<GameTypesResponse>('/api/game-types')
 }
 
-export function getGameTypesInfo(): Promise<GameTypesResponse> {
-  return getJson<GameTypesResponse>('/api/game-types')
+/** Pieces of a game type with their default cooldowns. */
+export async function getPieceDefs(gameType: string): Promise<PieceDef[]> {
+  const data = await fetchJson<{ pieces: PieceDef[] }>(
+    `/api/piece-defs?game_type=${encodeURIComponent(gameType)}`,
+  )
+  return data.pieces
 }
 
 export async function getPieceGuide(gameType: string): Promise<PieceGuide[]> {
-  const data = await getJson<{ pieces: PieceGuide[] }>(
+  const data = await fetchJson<{ pieces: PieceGuide[] }>(
     `/api/piece-guide?game_type=${encodeURIComponent(gameType)}`,
   )
   return data.pieces
@@ -29,5 +28,5 @@ export async function getPieceGuide(gameType: string): Promise<PieceGuide[]> {
 export function getSetupPreview(gameType: string, upsideDown: boolean): Promise<InitialBoardResponse> {
   const params = new URLSearchParams({ game_type: gameType })
   if (upsideDown) params.set('upside_down', 'true')
-  return getJson<InitialBoardResponse>(`/api/setup-preview?${params}`)
+  return fetchJson<InitialBoardResponse>(`/api/setup-preview?${params}`)
 }

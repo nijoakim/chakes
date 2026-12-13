@@ -1,28 +1,13 @@
 <script setup lang="ts">
-import { onUnmounted, ref } from 'vue'
+import { useCopyToClipboard } from '@/composables/useCopyToClipboard'
 
 const props = defineProps<{ url: string }>()
 
-const COPIED_FEEDBACK_MS = 1500
-const copied = ref(false)
-let copiedTimer: ReturnType<typeof setTimeout> | undefined
-
-async function copy() {
-  try {
-    await navigator.clipboard.writeText(props.url)
-  } catch {
-    return // clipboard unavailable (e.g. insecure context or permission denied)
-  }
-  copied.value = true
-  clearTimeout(copiedTimer)
-  copiedTimer = setTimeout(() => { copied.value = false }, COPIED_FEEDBACK_MS)
-}
+const { copied, copy } = useCopyToClipboard()
 
 function selectAll(e: Event) {
   (e.target as HTMLInputElement).select()
 }
-
-onUnmounted(() => clearTimeout(copiedTimer))
 </script>
 
 <template>
@@ -38,7 +23,7 @@ onUnmounted(() => clearTimeout(copiedTimer))
     <button
       type="button"
       :class="{ copied }"
-      @click="copy"
+      @click="copy(props.url)"
     >
       {{ copied ? 'Copied' : 'Copy' }}
     </button>

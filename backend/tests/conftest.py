@@ -16,6 +16,27 @@ def reset_singletons():
     api.connections._connections.clear()
 
 
+class FakeClock:
+    """Stands in for LobbyService.clock: time only moves when advanced."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
+@pytest.fixture()
+def clock(monkeypatch):
+    """Drive lobby expiry by hand: `clock.advance(seconds)`."""
+    fake = FakeClock()
+    monkeypatch.setattr(api.lobbies, "clock", fake)
+    return fake
+
+
 @pytest.fixture()
 def client():
     with TestClient(app) as c:
@@ -26,7 +47,10 @@ def client():
 def lobby_with_game(client):
     r = client.post("/api/lobby", params={"name": "test-lobby"})
     name = r.json()["lobby"]
-    r = client.post(f"/api/lobby/{name}/game")
+    # Only a seated player may start a game; reserve white for "tok-white"
+    # (the token the white player of the `seated` fixture uses).
+    api.lobbies[name].assign_color("tok-white")
+    r = client.post(f"/api/lobby/{name}/game", params={"token": "tok-white"})
     game_id = r.json()["game_id"]
     return name, game_id
 
@@ -48,14 +72,17 @@ def ws_connect(client):
         ctx.__exit__(None, None, None)
 
 
-
-def _ws_move(ws: Any, game_id: str, src: tuple[int, int], dst: tuple[int, int]) -> dict[str, Any]:
-    ws.send_json({
-        "type": "move",
-        "game_id": game_id,
-        "src": {"x": src[0], "y": src[1]},
-        "dst": {"x": dst[0], "y": dst[1]},
-    })
+def _ws_move(
+    ws: Any, game_id: str, src: tuple[int, int], dst: tuple[int, int]
+) -> dict[str, Any]:
+    ws.send_json(
+        {
+            "type": "move",
+            "game_id": game_id,
+            "src": {"x": src[0], "y": src[1]},
+            "dst": {"x": dst[0], "y": dst[1]},
+        }
+    )
     # Skip state broadcasts (they carry no "type") until our reply arrives.
     while True:
         msg: dict[str, Any] = ws.receive_json()
@@ -72,10 +99,12 @@ def ws_move():
 @pytest.fixture()
 def seated(ws_connect):
     """Connect a white and a black player (by token) to a lobby, draining the join messages."""
+
     def _seat(lobby_name: str):
         white = ws_connect(lobby_name, token="tok-white")
         assert white.receive_json() == {"color": "white"}
         black = ws_connect(lobby_name, token="tok-black")
         assert black.receive_json() == {"color": "black"}
         return white, black
+
     return _seat

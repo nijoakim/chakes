@@ -1,0 +1,67 @@
+/* Shared look of the game-setup cards. Included by each setup component with
+   <style scoped src="./setupCard.css">, so it stays scoped to them. */
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: calc(var(--radius) + 4px);
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.card h2 {
+  font-size: 15px;
+  margin: 0;
+  letter-spacing: 0;
+}
+.card p {
+  line-height: 1.45;
+}
+.card-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.description {
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--text);
+}
+.description.small,
+.hint {
+  font-size: 13px;
+}
+.hint {
+  color: var(--text);
+}
+.load-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  margin: 0;
+  font-size: 13px;
+  color: var(--status-check-fg);
+}
+.load-error p {
+  margin: 0;
+}
+.load-error button {
+  font-size: 13px;
+  padding: 4px 10px;
+}
+.loading {
+  font-size: 13px;
+  color: var(--text);
+  opacity: 0.8;
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
