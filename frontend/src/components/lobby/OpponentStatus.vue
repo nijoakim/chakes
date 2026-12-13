@@ -3,12 +3,14 @@ import { computed, ref, watch } from 'vue'
 import { listLobbies } from '@/services/api'
 import type { LobbySummary } from '@/services/types'
 import { useVisibilityPolling } from '@/composables/useVisibilityPolling'
+import PieceSprite from '@/components/chakes/PieceSprite.vue'
 import ShareLink from './ShareLink.vue'
 
 // The lobby socket does not announce joins, so the host's setup screen polls
 // the REST lobby list (lightly, only while this component is mounted).
 // The share link stays after the opponent joins (for inviting spectators), so
-// the strip keeps its height and the setup below it does not jump.
+// the section keeps its height and the setup below it does not jump.
+// The host always plays White.
 const props = defineProps<{ lobbyName: string; url: string }>()
 
 /** Whether the opponent has joined; null until the first poll answers. */
@@ -39,90 +41,171 @@ watch([opponentJoined, loaded], ([j, l]) => { joined.value = l ? j : null }, { i
 </script>
 
 <template>
-  <div
+  <section
     class="opponent-status"
     :class="{ joined: opponentJoined }"
+    aria-label="Players"
   >
-    <p
-      class="status-line"
-      role="status"
-    >
-      <span
-        class="dot"
+    <ul class="seats">
+      <li class="seat">
+        <span class="avatar">
+          <PieceSprite
+            name="King"
+            color="white"
+            decorative
+          />
+        </span>
+        <span class="seat-text">
+          <strong>You</strong>
+          <span class="seat-sub">White &middot; host</span>
+        </span>
+      </li>
+      <li
+        class="vs"
         aria-hidden="true"
-      />
-      <span class="text">
-        <template v-if="opponentJoined">
-          Opponent is here &mdash; start when you're ready.
-        </template>
-        <template v-else-if="loaded">
-          Waiting for an opponent &mdash; send them the link.
-        </template>
-        <template v-else>
-          Checking who is here&hellip;
-        </template>
-      </span>
-      <span
+      >
+        vs
+      </li>
+      <li
+        class="seat opponent"
+        :class="{ empty: !opponentJoined }"
+      >
+        <span class="avatar">
+          <PieceSprite
+            v-if="opponentJoined"
+            name="King"
+            color="black"
+            decorative
+          />
+          <span
+            v-else
+            class="dot"
+            aria-hidden="true"
+          />
+        </span>
+        <span
+          class="seat-text"
+          role="status"
+        >
+          <strong>
+            <template v-if="opponentJoined">Opponent is here</template>
+            <template v-else-if="loaded">Waiting for an opponent&hellip;</template>
+            <template v-else>Checking who is here&hellip;</template>
+          </strong>
+          <span class="seat-sub">Black</span>
+        </span>
+      </li>
+      <li
         v-if="spectators > 0"
         class="spectators"
-      >{{ spectators }} watching</span>
-    </p>
-    <ShareLink :url="url" />
-  </div>
+      >
+        {{ spectators }} watching
+      </li>
+    </ul>
+    <div class="invite">
+      <span class="invite-label">
+        {{ opponentJoined ? 'Invite spectators with this link' : 'Send your opponent this link' }}
+      </span>
+      <ShareLink :url="url" />
+    </div>
+  </section>
 </template>
 
 <style scoped>
-/* A strip as wide as the setup below it, in the setup cards' style. */
+/* A band as wide as the setup below it, in the setup cards' style. */
 .opponent-status {
   width: min(1140px, 100%);
   box-sizing: border-box;
   display: flex;
   align-items: center;
-  gap: 8px 16px;
-  padding: 10px 16px;
+  gap: 12px 32px;
+  padding: 14px 20px;
   border: 1px solid var(--border);
   border-radius: calc(var(--radius) + 4px);
   background: var(--surface);
   text-align: left;
 }
-.opponent-status.joined {
-  border-color: var(--accent-border);
-  background: var(--accent-bg);
-}
-.status-line {
+
+/* ---- Seats ------------------------------------------------------------- */
+.seats {
   flex: 1;
   min-width: 0;
+  list-style: none;
+  margin: 0;
+  padding: 0;
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-size: 14px;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+}
+.seat {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.avatar {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  border-radius: 50%;
+  /* A board square's colour keeps either side's piece legible in both themes. */
+  background: var(--board-light);
+  border: 2px solid var(--accent);
+}
+.avatar :deep(.piece-img) {
+  width: 30px;
+  height: 30px;
+}
+.opponent.empty .avatar {
+  background: none;
+  border: 2px dashed var(--border-strong);
+}
+.seat-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.25;
+}
+.seat-text strong {
+  font-size: 15px;
   font-weight: 600;
   color: var(--text-h);
 }
-.text {
-  min-width: 0;
+.opponent.empty .seat-text strong {
+  font-weight: 500;
+  color: var(--text);
 }
-.opponent-status :deep(.share-link) {
-  flex: 0 1 440px;
+.seat-sub {
+  font-size: 13px;
+  color: var(--text);
+}
+.vs {
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text);
+  opacity: 0.7;
+}
+.spectators {
+  white-space: nowrap;
+  padding: 2px 10px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 13px;
+  color: var(--text);
 }
 .dot {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  flex: none;
   background: var(--border-strong);
   animation: pulse 1.4s ease-in-out infinite alternate;
-}
-.joined .dot {
-  background: var(--accent);
-  animation: none;
-}
-.spectators {
-  margin-left: auto;
-  white-space: nowrap;
-  font-size: 13px;
-  font-weight: 400;
-  color: var(--text);
 }
 @keyframes pulse {
   from { opacity: 0.35; }
@@ -132,22 +215,58 @@ watch([opponentJoined, loaded], ([j, l]) => { joined.value = l ? j : null }, { i
   .dot { animation: none; }
 }
 
-/* Phones: the status on its own line, then the buttons; the URL itself would
-   be cut off at this width, so it is left out. */
+/* ---- Invite link ------------------------------------------------------- */
+.invite {
+  flex: 0 1 460px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.invite-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-h);
+}
+.joined .invite-label {
+  font-weight: 400;
+  color: var(--text);
+}
+
+/* Phones: the seats, then the buttons; the URL itself would be cut off at
+   this width, so it is left out. */
 @media (max-width: 860px) {
   .opponent-status {
     flex-direction: column;
     align-items: stretch;
-    padding: 10px 12px;
+    padding: 12px;
   }
-  .opponent-status :deep(.share-link) {
-    flex: none;
+  /* Both seats side by side, the spectators under them. */
+  .seats {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    align-items: start;
   }
-  .opponent-status :deep(.share-url) {
+  .vs {
     display: none;
   }
-  .opponent-status :deep(.share-link button) {
+  .spectators {
+    justify-self: start;
+  }
+  .invite {
+    flex: none;
+  }
+  .opponent-status :deep(.share-url),
+  .opponent-status :deep(.link-icon) {
+    display: none;
+  }
+  .opponent-status :deep(.share-link .field) {
     flex: 1;
+  }
+  .opponent-status :deep(.share-link .copy) {
+    flex: 1;
+    border-left: none;
+    padding-block: 10px;
   }
 }
 </style>

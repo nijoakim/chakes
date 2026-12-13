@@ -32,10 +32,9 @@ const squares = computed(() => {
   return b ? orientedSquares(b.length, b[0]?.length ?? 0, 'white') : null
 })
 const cols = computed(() => props.board?.size_x ?? 8)
-const squareSize = computed(() => {
-  const max = cols.value > 8 ? 30 : 32
-  return `min(${max}px, calc((100vw - 56px) / ${cols.value}))`
-})
+// Fill the card's width (a size container, so `cqi` is its content width; the
+// 2px is the board's border), up to a size that stays a preview on wide phones.
+const squareSize = computed(() => `min(56px, calc((100cqi - 2px) / ${cols.value}))`)
 </script>
 
 <template>
@@ -103,6 +102,9 @@ const squareSize = computed(() => {
 <style scoped src="./setupCard.css"></style>
 
 <style scoped>
+.preview-card {
+  container-type: inline-size;
+}
 .board-preview {
   align-self: center;
   border-width: 1px;

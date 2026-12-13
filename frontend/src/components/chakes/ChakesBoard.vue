@@ -312,7 +312,7 @@ onBeforeUnmount(() => {
     ref="rootRef"
     class="board-with-labels"
     :class="{ 'files-top': !fileLabelsOnBottom }"
-    :style="{ '--sq': responsiveSquareSize(cols || 8) }"
+    :style="{ '--sq': responsiveSquareSize(cols || 8, rows || 8) }"
   >
     <!-- Coordinates are in each square's accessible name, so the visible
          labels are hidden from assistive technology. -->

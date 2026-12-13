@@ -161,6 +161,8 @@ const connectionNotice = computed(() => {
 // --- Header ---
 const ROLE_LABELS = { white: 'You are White', black: 'You are Black', spectator: 'Spectating' } as const
 const roleLabel = computed(() => (role.value ? ROLE_LABELS[role.value] : ''))
+/** The host's setup screen, whose players section shows the role and the link. */
+const hostSetup = computed(() => isHost.value && !gameId.value)
 
 const { copied, copy } = useCopyToClipboard()
 </script>
@@ -168,7 +170,7 @@ const { copied, copy } = useCopyToClipboard()
 <template>
   <div
     class="lobby-view"
-    :class="{ 'in-game': gameId }"
+    :class="{ 'in-game': gameId, 'host-setup': hostSetup }"
   >
     <header class="lobby-bar">
       <div class="room-name">
@@ -180,10 +182,13 @@ const { copied, copy } = useCopyToClipboard()
         >
           &larr;
         </RouterLink>
-        <span class="lobby-label">Lobby <strong>{{ name }}</strong></span>
-        <!-- The host's setup screen has its own share strip. -->
+        <h1 class="lobby-title">
+          <span class="eyebrow">Lobby</span>
+          <span class="lobby-name">{{ name }}</span>
+        </h1>
+        <!-- The host's setup screen has its own players and invite section. -->
         <button
-          v-if="!(isHost && !gameId)"
+          v-if="!hostSetup"
           class="copy-btn"
           :class="{ copied }"
           aria-label="Copy lobby link"
@@ -198,7 +203,7 @@ const { copied, copy } = useCopyToClipboard()
         >{{ copied ? 'Lobby link copied' : '' }}</span>
       </div>
       <span
-        v-if="roleLabel"
+        v-if="roleLabel && !hostSetup"
         class="role-badge"
         :class="role"
       >
@@ -361,6 +366,11 @@ const { copied, copy } = useCopyToClipboard()
   min-height: 32px;
   align-self: stretch;
 }
+/* Before the game the header lines up with the content below it. */
+.lobby-view:not(.in-game) > .lobby-bar {
+  width: min(1140px, 100%);
+  align-self: center;
+}
 .room-name {
   font-size: 14px;
   color: var(--text);
@@ -369,15 +379,40 @@ const { copied, copy } = useCopyToClipboard()
   align-items: center;
   gap: 8px;
 }
-.lobby-label {
+.lobby-title {
+  min-width: 0;
+  margin: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 22px;
+  line-height: 1.2;
+  letter-spacing: -0.3px;
+  white-space: nowrap;
+}
+.eyebrow {
+  flex: none;
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text);
+}
+.lobby-name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
-  white-space: nowrap;
 }
-.lobby-label strong {
-  color: var(--text-h);
-  font-weight: 600;
+/* In game, and on phones, the board and the setup get the room. */
+.in-game .lobby-title {
+  font-size: 16px;
+  letter-spacing: 0;
+}
+@media (max-width: 860px) {
+  .lobby-title {
+    font-size: 18px;
+  }
 }
 .home-link {
   display: inline-flex;
@@ -514,9 +549,13 @@ const { copied, copy } = useCopyToClipboard()
 }
 
 /* ---- In game ----------------------------------------------------------- */
-/* Narrow: board on top, controls in a column underneath. */
+/* Narrow: board on top, controls in a column underneath. The board fills
+   the width, and at most the height left under the header bar (see
+   chakes/boardSize.ts). */
 .lobby-view.in-game {
   align-items: center;
+  --board-avail-w: 100vw - 44px;
+  --board-avail-h: 100dvh - 84px;
 }
 .gutter {
   display: none;
@@ -538,9 +577,14 @@ const { copied, copy } = useCopyToClipboard()
 
 /* Wide: board centred on the page, controls in the right-hand gutter. */
 @media (min-width: 960px) {
+  /* The board stays centred while the page has room for that; on narrower
+     screens it moves left rather than shrinking, the side panel keeping its
+     280px. The width budget is the page padding, the panel, two column gaps
+     and a scrollbar. */
   .lobby-view.in-game {
+    --board-avail-w: 100vw - 380px;
     display: grid;
-    grid-template-columns: 1fr auto 1fr;
+    grid-template-columns: minmax(0, 1fr) auto minmax(280px, 1fr);
     grid-template-rows: auto 1fr;
     align-items: center;
     column-gap: 24px;
