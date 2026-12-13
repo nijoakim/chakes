@@ -11,6 +11,7 @@ import GameResult from '@/components/chakes/GameResult.vue'
 import PromotionBar from '@/components/chakes/PromotionBar.vue'
 import StatusBanner from '@/components/chakes/StatusBanner.vue'
 import GameSetup from '@/components/lobby/GameSetup.vue'
+import VariantEditor from '@/components/editor/VariantEditor.vue'
 import LatencyToggle from '@/components/lobby/LatencyToggle.vue'
 import OpponentStatus from '@/components/lobby/OpponentStatus.vue'
 import RttBadge from '@/components/lobby/RttBadge.vue'
@@ -30,6 +31,9 @@ const latencyHiding = computed({
   get: () => latencyHidingEnabled.value,
   set: (v: boolean) => game.setLatencyHiding(v),
 })
+
+/** Host only: the (mock) variant editor replaces the setup while open. */
+const editorOpen = ref(false)
 
 const lastSettings = shallowRef<GameSettings | undefined>(undefined)
 const lobbyUrl = computed(() => `${window.location.origin}/lobby/${encodeURIComponent(props.name)}`)
@@ -185,9 +189,16 @@ async function copyLobbyLink() {
         >
           {{ hostError }}
         </p>
+        <!-- v-show keeps the setup's choices while the editor is open. -->
         <GameSetup
+          v-show="!editorOpen"
           :initial-settings="lastSettings"
           @start="onStartGame"
+          @open-editor="editorOpen = true"
+        />
+        <VariantEditor
+          v-if="editorOpen"
+          @close="editorOpen = false"
         />
       </template>
       <WaitingRoom

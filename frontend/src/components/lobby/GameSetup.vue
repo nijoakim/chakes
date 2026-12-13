@@ -15,7 +15,10 @@ import PieceMoveDiagram from './PieceMoveDiagram.vue'
 
 const props = defineProps<{ initialSettings?: GameSettings }>()
 
-const emit = defineEmits<{ (e: 'start', payload: GameSettings): void }>()
+const emit = defineEmits<{
+  (e: 'start', payload: GameSettings): void
+  (e: 'open-editor'): void
+}>()
 
 const catalog = useCatalogStore()
 const { gameTypes, optionDescriptions, pieceGuides } = storeToRefs(catalog)
@@ -462,6 +465,13 @@ const summary = computed(() => {
     <div class="start-bar">
       <span class="summary">{{ summary }}</span>
       <button
+        class="editor-btn"
+        title="Design your own board and starting position"
+        @click="emit('open-editor')"
+      >
+        Variant editor
+      </button>
+      <button
         class="primary start-btn"
         @click="onStart"
       >
@@ -782,6 +792,10 @@ tr.override input[type=number] {
   font-size: 14px;
   color: var(--text);
   min-width: 0;
+  margin-right: auto;
+}
+.editor-btn {
+  flex: none;
 }
 .start-btn {
   padding: 10px 32px;
