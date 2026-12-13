@@ -59,7 +59,7 @@ function guideFor(name: string): PieceGuide {
 
 let wrapper: VueWrapper | null = null
 
-function mountSetup(props: { initialSettings?: GameSettings; busy?: boolean } = {}) {
+function mountSetup(props: { initialSettings?: GameSettings; busy?: boolean; opponentJoined?: boolean | null } = {}) {
   wrapper = mount(GameSetup, { props, attachTo: document.body })
   return wrapper
 }
@@ -303,5 +303,82 @@ describe('GameSetup', () => {
     await alert.get('button').trigger('click')
     await flushPromises()
     expect(w.get('#setup-guide-heading').text()).toBe('How the Knight moves')
+  })
+
+  it('shows the guide piece with its cooldown as currently set', async () => {
+    const w = mountSetup()
+    await flushPromises()
+    expect(w.get('.guide-card .cooldown').text()).toBe('3s cooldown')
+    await w.get('button[aria-label="Increase Knight offset"]').trigger('click')
+    expect(w.get('.guide-card .cooldown').text()).toBe('4s cooldown')
+  })
+
+  it('starts upside-down when the switch under the board is on', async () => {
+    const w = mountSetup()
+    await flushPromises()
+    const toggle = w.get('.preview-card input[role="switch"]')
+    await toggle.setValue(true)
+    await flushPromises()
+    expect(api.getSetupPreview).toHaveBeenLastCalledWith('orthodox', true)
+    expect(w.findAll('.summary .chip').map((c) => c.text())).toContain('Upside-down')
+    await startButton(w).trigger('click')
+    expect(startEvents(w)[0]![0].upsideDown).toBe(true)
+  })
+
+  it('sums up the settings as chips in the start bar', async () => {
+    const w = mountSetup()
+    await flushPromises()
+    const chips = () => w.findAll('.summary .chip').map((c) => c.text())
+    expect(chips()).toEqual(['Orthodox', '3s base cooldown'])
+    await w.get('button[aria-label="Increase Rook offset"]').trigger('click')
+    expect(chips()).toEqual(['Orthodox', '3s base cooldown', '1 custom'])
+  })
+
+  it("says in the start bar whether the opponent is here, unless Start is blocked", async () => {
+    const w = mountSetup({ opponentJoined: null })
+    await flushPromises()
+    const status = () => w.get('.start-status').text()
+    expect(status()).toBe('')
+    await w.setProps({ opponentJoined: false })
+    expect(status()).toBe('Waiting for an opponent')
+    await w.setProps({ opponentJoined: true })
+    expect(status()).toBe('Opponent is here')
+    await offsetInput(w, 'Rook').setValue('abc')
+    expect(status()).toBe('Fix the highlighted cooldowns to start.')
+  })
+
+  it('opens the variant editor from the variant card', async () => {
+    const w = mountSetup()
+    await flushPromises()
+    await w.get('.variant-card .editor-btn').trigger('click')
+    expect(w.emitted('open-editor')).toHaveLength(1)
+  })
+
+  describe('on a phone', () => {
+    beforeEach(() => {
+      vi.stubGlobal('matchMedia', (query: string) => ({
+        matches: query === '(max-width: 860px)',
+        media: query,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      }))
+    })
+    afterEach(() => {
+      vi.unstubAllGlobals()
+    })
+
+    it('shows the piece guide in a bottom sheet when a piece is tapped', async () => {
+      const w = mountSetup()
+      await flushPromises()
+      const sheet = w.get('dialog.guide-sheet')
+      expect((sheet.element as HTMLDialogElement).open).toBe(false)
+
+      await w.findAll('.piece-btn')[1]!.trigger('click')
+      expect((sheet.element as HTMLDialogElement).open).toBe(true)
+      expect(sheet.get('#setup-guide-heading').text()).toBe('How the Rook moves')
+
+      await sheet.get('.done-btn').trigger('click')
+      expect((sheet.element as HTMLDialogElement).open).toBe(false)
+    })
   })
 })

@@ -8,6 +8,19 @@ const { copied, copy } = useCopyToClipboard()
 function selectAll(e: Event) {
   (e.target as HTMLInputElement).select()
 }
+
+// Phones and tablets: offer the system share sheet (send the link straight to
+// a chat) next to Copy.
+const canShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function'
+  && !!window.matchMedia?.('(pointer: coarse)').matches
+
+async function share() {
+  try {
+    await navigator.share({ title: 'Chakes', text: 'Join my game of Chakes', url: props.url })
+  } catch {
+    // Cancelled or refused: nothing to do.
+  }
+}
 </script>
 
 <template>
@@ -22,10 +35,19 @@ function selectAll(e: Event) {
     >
     <button
       type="button"
+      class="copy"
       :class="{ copied }"
       @click="copy(props.url)"
     >
-      {{ copied ? 'Copied' : 'Copy' }}
+      {{ copied ? 'Copied' : 'Copy link' }}
+    </button>
+    <button
+      v-if="canShare"
+      type="button"
+      class="share"
+      @click="share"
+    >
+      Share…
     </button>
     <span
       class="visually-hidden"
@@ -48,7 +70,8 @@ function selectAll(e: Event) {
   color: var(--text);
 }
 .share-link button {
-  min-width: 5.5em;
+  flex: none;
+  min-width: 6.5em;
 }
 .share-link button.copied {
   border-color: var(--accent);

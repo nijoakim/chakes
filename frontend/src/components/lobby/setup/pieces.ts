@@ -23,3 +23,20 @@ export function guidePieceFor(defs: readonly PieceDef[], current: string | null)
     ?? defs[0]?.name
     ?? null
 }
+
+/**
+ * The piece drawn on a variant's tile in the variant picker: what sets the
+ * variant apart. `null` means the variant is drawn with an icon instead (Chess
+ * 960's shuffle). Variants not listed here fall back to the Knight.
+ */
+const VARIANT_EMBLEMS: Record<string, string | null> = {
+  orthodox: 'King',
+  chess960: null,
+  berolina: 'Berolina Pawn',
+  anti_king: 'Anti-King',
+  knighted: 'Chancellor',
+}
+
+export function variantEmblem(gameType: string): string | null {
+  return gameType in VARIANT_EMBLEMS ? VARIANT_EMBLEMS[gameType]! : 'Knight'
+}

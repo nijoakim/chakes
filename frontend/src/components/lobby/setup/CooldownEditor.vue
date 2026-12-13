@@ -179,7 +179,7 @@ const cols = computed(() => {
       </h2>
       <button
         type="button"
-        class="reset-btn"
+        class="head-btn reset-btn"
         :disabled="isDefault || loading || !!error"
         @click="resetAll"
       >
@@ -188,7 +188,7 @@ const cols = computed(() => {
     </div>
     <p
       v-if="description"
-      class="description small"
+      class="description"
     >
       {{ description }}
     </p>
@@ -404,11 +404,6 @@ const cols = computed(() => {
 <style scoped src="./setupCard.css"></style>
 
 <style scoped>
-.reset-btn {
-  font-size: 13px;
-  padding: 4px 10px;
-}
-
 .dials {
   list-style: none;
   margin: 0;

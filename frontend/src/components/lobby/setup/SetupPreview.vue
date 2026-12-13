@@ -1,6 +1,8 @@
 <!--
   SetupPreview — the starting position of the selected settings, from white's
-  side. Clicking a piece emits `select-piece` for the movement guide.
+  side, with the upside-down option as a switch underneath (it is an option
+  about the starting position, so its effect shows right above it). Clicking a
+  piece emits `select-piece` for the movement guide.
 -->
 
 <script setup lang="ts">
@@ -20,7 +22,11 @@ const props = defineProps<{
   error?: string | null
   /** Piece currently shown in the movement guide (highlighted on the board). */
   selectedPiece?: string | null
+  /** Rules text for the upside-down option. */
+  upsideDownDescription?: string
 }>()
+
+const upsideDown = defineModel<boolean>('upsideDown', { required: true })
 
 const emit = defineEmits<{
   (e: 'select-piece', name: string): void
@@ -97,6 +103,26 @@ const squareSize = computed(() => {
     >
       Loading…
     </p>
+
+    <div class="option">
+      <label class="switch-label">
+        <input
+          v-model="upsideDown"
+          type="checkbox"
+          role="switch"
+          class="switch"
+          :aria-describedby="upsideDownDescription ? 'setup-upside-down-desc' : undefined"
+        >
+        Upside-down chess
+      </label>
+      <p
+        v-if="upsideDownDescription"
+        id="setup-upside-down-desc"
+        class="description"
+      >
+        {{ upsideDownDescription }}
+      </p>
+    </div>
   </section>
 </template>
 
@@ -119,5 +145,67 @@ const squareSize = computed(() => {
   align-items: center;
   justify-content: center;
   cursor: pointer;
+}
+
+.option {
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.switch-label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-h);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+/* A pill switch, in the cooldown adjusters' pill shape. */
+.switch {
+  appearance: none;
+  flex: none;
+  position: relative;
+  width: 40px;
+  height: 24px;
+  margin: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--code-bg);
+  cursor: pointer;
+  transition: background-color 0.15s, border-color 0.15s;
+}
+.switch::before {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3);
+  transition: transform 0.15s, background-color 0.15s;
+}
+.switch:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.switch:checked::before {
+  transform: translateX(16px);
+  background: var(--accent-fg);
+}
+.switch:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .switch,
+  .switch::before {
+    transition: none;
+  }
 }
 </style>

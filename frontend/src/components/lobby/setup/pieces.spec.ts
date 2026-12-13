@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { guidePieceFor, isFairy, sortPieceDefs } from './pieces'
+import { guidePieceFor, isFairy, sortPieceDefs, variantEmblem } from './pieces'
 
 const def = (name: string) => ({ name, default_cooldown: 3 })
 
@@ -21,5 +21,11 @@ describe('pieces', () => {
     expect(guidePieceFor([def('Rook'), def('Knight')], null)).toBe('Knight')
     expect(guidePieceFor([def('Rook'), def('Pawn')], null)).toBe('Rook')
     expect(guidePieceFor([], 'Rook')).toBeNull()
+  })
+
+  it('draws each variant with its signature piece, an icon for Chess 960, else the Knight', () => {
+    expect(variantEmblem('berolina')).toBe('Berolina Pawn')
+    expect(variantEmblem('chess960')).toBeNull()
+    expect(variantEmblem('my_custom_variant')).toBe('Knight')
   })
 })

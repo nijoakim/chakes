@@ -24,17 +24,17 @@
   gap: 8px;
   flex-wrap: wrap;
 }
-.description {
-  font-size: 14px;
+.description,
+.hint {
+  font-size: 13px;
   line-height: 1.45;
   color: var(--text);
 }
-.description.small,
-.hint {
+/* Secondary action at the right of a card's heading (Reset, Variant editor). */
+.head-btn {
   font-size: 13px;
-}
-.hint {
-  color: var(--text);
+  padding: 4px 12px;
+  border-radius: 999px;
 }
 .load-error {
   display: flex;

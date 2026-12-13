@@ -37,6 +37,9 @@ const latencyHiding = computed({
 /** Host only: the (mock) variant editor replaces the setup while open. */
 const editorOpen = ref(false)
 
+/** Host's setup screen: whether the opponent has joined (null while unknown). */
+const opponentJoined = ref<boolean | null>(null)
+
 const lastSettings = shallowRef<GameSettings | undefined>(undefined)
 const router = useRouter()
 // Encoded by the router itself, so the link round-trips to the same `name` param.
@@ -178,7 +181,9 @@ const { copied, copy } = useCopyToClipboard()
           &larr;
         </RouterLink>
         <span class="lobby-label">Lobby <strong>{{ name }}</strong></span>
+        <!-- The host's setup screen has its own share strip. -->
         <button
+          v-if="!(isHost && !gameId)"
           class="copy-btn"
           :class="{ copied }"
           aria-label="Copy lobby link"
@@ -232,6 +237,7 @@ const { copied, copy } = useCopyToClipboard()
     >
       <template v-if="isHost">
         <OpponentStatus
+          v-model:joined="opponentJoined"
           :lobby-name="name"
           :url="lobbyUrl"
         />
@@ -247,6 +253,7 @@ const { copied, copy } = useCopyToClipboard()
           v-show="!editorOpen"
           :initial-settings="lastSettings"
           :busy="starting"
+          :opponent-joined="opponentJoined"
           @start="onStartGame"
           @open-editor="editorOpen = true"
         />
