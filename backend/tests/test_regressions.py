@@ -443,9 +443,81 @@ def test_start_game_requires_a_seated_token(client, ws_connect):
         assert r.json() == {"detail": "Only seated players can start a game."}
     assert client.get("/api/lobby/start").json()["game_id"] is None
 
-    for token in ("tok-a", "tok-b"):
-        r = client.post("/api/lobby/start/game", params={"token": token})
-        assert r.status_code == 200
+    assert (
+        client.post("/api/lobby/start/game", params={"token": "tok-a"}).status_code
+        == 200
+    )
+    # Black is seated too, but may not replace the game in progress ...
+    assert (
+        client.post("/api/lobby/start/game", params={"token": "tok-b"}).status_code
+        == 409
+    )
+    # ... only start the next one once it has ended.
+    game = api.lobbies["start"].game
+    assert game is not None
+    game.record_winner(Player.WHITE)
+    assert (
+        client.post("/api/lobby/start/game", params={"token": "tok-b"}).status_code
+        == 200
+    )
+
+
+FOOLS_MATE = [((5, 1), (5, 2)), ((4, 6), (4, 4)), ((6, 1), (6, 3)), ((3, 7), (7, 3))]
+
+
+def _play_fools_mate(client, seated, ws_move, name):
+    """Seat both players, start a game and let black mate. Returns the sockets
+    and game id once the winner push has arrived (i.e. it is latched)."""
+    client.post("/api/lobby", params={"name": name})
+    white, black = seated(name)
+    game_id = client.post(
+        f"/api/lobby/{name}/game", params={"token": "tok-white"}
+    ).json()["game_id"]
+    for i, (src, dst) in enumerate(FOOLS_MATE):
+        assert ws_move(white if i % 2 == 0 else black, game_id, src, dst)["ok"] is True
+    while "winner" not in black.receive_json():
+        pass
+    return white, black, game_id
+
+
+def test_new_game_is_refused_while_one_is_in_progress(client, seated, ws_move):
+    client.post("/api/lobby", params={"name": "busy"})
+    white, black = seated("busy")
+    game_id = client.post("/api/lobby/busy/game", params={"token": "tok-white"}).json()[
+        "game_id"
+    ]
+    assert ws_move(white, game_id, (4, 1), (4, 3))["ok"] is True
+
+    for token in ("tok-white", "tok-black"):
+        r = client.post("/api/lobby/busy/game", params={"token": token})
+        assert r.status_code == 409
+        assert "in progress" in r.json()["detail"]
+    assert client.get("/api/lobby/busy").json()["game_id"] == game_id
+
+
+def test_either_player_may_start_a_new_game_after_mate(client, seated, ws_move):
+    _, _, game_id = _play_fools_mate(client, seated, ws_move, "again")
+    r = client.post("/api/lobby/again/game", params={"token": "tok-white"})
+    assert r.status_code == 200
+    assert r.json()["game_id"] != game_id
+
+
+def test_join_latches_a_winner_its_snapshot_finds(client, seated, ws_move, ws_connect):
+    """A joiner computes a fresh snapshot; if it shows the game decided, the
+    server must agree (latch it), or the joiner would see a result while the
+    server still refuses a new game and accepts moves."""
+    _play_fools_mate(client, seated, ws_move, "late")
+    game = api.lobbies["late"].game
+    assert game is not None
+    game.winner = None  # as if the background push had not latched it yet
+    spectator = ws_connect("late", token="tok-late")
+    assert spectator.receive_json() == {"color": "spectator"}
+    assert spectator.receive_json()["winner"] == "black"
+    assert game.winner == "black"
+    assert (
+        client.post("/api/lobby/late/game", params={"token": "tok-black"}).status_code
+        == 200
+    )
 
 
 def test_start_game_on_unknown_lobby_is_404_even_with_token(client):

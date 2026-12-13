@@ -6,7 +6,7 @@ import { useCatalogStore } from '@/stores/catalog'
 import { useGameStore } from '@/stores/game'
 import { useCopyToClipboard } from '@/composables/useCopyToClipboard'
 import { useKeyboardShortcuts } from '@/composables/useKeyboardShortcuts'
-import { describeError, listLobbies } from '@/services/api'
+import { ApiError, describeError, listLobbies } from '@/services/api'
 import type { GameSettings } from '@/chakes/types'
 import ChakesBoard from '@/components/chakes/ChakesBoard.vue'
 import GameResult from '@/components/chakes/GameResult.vue'
@@ -76,9 +76,16 @@ async function startGame(settings: GameSettings): Promise<void> {
   try {
     await game.startNewGame(settings)
   } catch (e) {
+    // 409: a game is already in progress, typically because the opponent
+    // started the next one first. Its state message switches the view over,
+    // so this is not an error worth showing.
+    if (e instanceof ApiError && e.status === 409) return
     startError.value = `Couldn't start the game: ${describeError(e)}`
   }
 }
+
+// A new game supersedes any error from an earlier attempt to start one.
+watch(gameId, (id) => { if (id) startError.value = '' })
 
 function onStartGame(settings: GameSettings) {
   return hostAction(() => startGame(settings))

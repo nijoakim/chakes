@@ -144,6 +144,37 @@ describe('LobbyView starting games', () => {
     expect(wrapper.find('.game-result').exists()).toBe(false)
   })
 
+  it('treats a 409 as the opponent having started the next game first', async () => {
+    // Rematch needs settings: play one game started from setup first.
+    wrapper.findComponent(GameSetupStub).vm.$emit('start', SETTINGS)
+    await flushPromises()
+    gamePost!.resolve(json(200, { game_id: 'g2' }))
+    ws.serverSend(state('g2', { winner: 'black' }))
+    await flushPromises()
+
+    // Both players press Rematch; the opponent's request wins.
+    await wrapper.get('.game-result button.primary').trigger('click')
+    await flushPromises()
+    gamePost!.resolve(json(409, { detail: 'A game is in progress. A new one can start once it has ended.' }))
+    await flushPromises()
+    expect(wrapper.find('.game-result .error').exists()).toBe(false)
+    ws.serverSend(state('g3'))
+    await flushPromises()
+    expect(wrapper.find('.game-result').exists()).toBe(false)
+    expect(wrapper.find('.host-error').exists()).toBe(false)
+  })
+
+  it('clears a start error once a new game arrives', async () => {
+    wrapper.findComponent(GameSetupStub).vm.$emit('start', SETTINGS)
+    await flushPromises()
+    gamePost!.reject(new TypeError('Failed to fetch'))
+    await flushPromises()
+    expect(wrapper.find('.host-error').exists()).toBe(true)
+    ws.serverSend(state('g1', { winner: 'white' }))
+    await flushPromises()
+    expect(wrapper.find('.game-result .error').exists()).toBe(false)
+  })
+
   it('shows connection problems', async () => {
     ws.serverClose(1006)
     await flushPromises()

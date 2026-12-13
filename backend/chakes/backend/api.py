@@ -252,8 +252,9 @@ async def lobby_get(name: str) -> dict[str, str | None]:
 async def game_create(
     name: str, token: str | None = None, game_def: GameDef | None = None
 ) -> dict[str, str]:
-    """Start (or restart) the lobby's game. Only a seated player may do this:
-    `token` must hold the white or black seat."""
+    """Start the lobby's game, or a new one once the current game has ended.
+    Only a seated player may do this: `token` must hold the white or black
+    seat. A game in progress is never replaced (409)."""
     lobbies.sweep()
     lobby = lobbies.get(name)
     if lobby is None:
@@ -261,6 +262,11 @@ async def game_create(
     if not lobby.is_seated(token):
         raise HTTPException(
             status_code=403, detail="Only seated players can start a game."
+        )
+    if lobby.game_in_progress():
+        raise HTTPException(
+            status_code=409,
+            detail="A game is in progress. A new one can start once it has ended.",
         )
     game = chakes.create_game(name, game_def or GameDef())
     await connections.broadcast(name, GameStateMessage.from_active_game(game))
@@ -386,7 +392,13 @@ async def lobby_ws(name: str, ws: WebSocket, token: str | None = None) -> None:
         join = chakes.player_join(name, token)
         await connections.send_to(ws, LobbyJoinedMessage(color=join.color))
         if join.game is not None:
-            await connections.send_to(ws, GameStateMessage.from_active_game(join.game))
+            # Latch a winner this snapshot finds, so the joiner is never shown
+            # a result the server would not yet enforce (moves, game_create).
+            snapshot = join.game.snapshot()
+            join.game.record_winner(snapshot[1])
+            await connections.send_to(
+                ws, GameStateMessage.from_active_game(join.game, snapshot=snapshot)
+            )
         while True:
             raw = await _receive_text(ws)
             if raw is None:
