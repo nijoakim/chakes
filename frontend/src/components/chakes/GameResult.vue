@@ -46,11 +46,11 @@ const kings = computed<Color[]>(() => (props.winner === 'draw' ? ['white', 'blac
           :color="king"
         />
       </span>
-      <div class="result-text">
-        <h2
-          id="game-result-title"
-          role="status"
-        >
+      <div
+        class="result-text"
+        role="status"
+      >
+        <h2 id="game-result-title">
           {{ result.headline }}
         </h2>
         <p class="summary">

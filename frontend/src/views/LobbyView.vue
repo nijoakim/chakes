@@ -40,11 +40,7 @@ const lobbyUrl = computed(() => new URL(router.resolve({ name: 'lobby', params: 
 
 onMounted(async () => {
   game.connect(props.name)
-  try {
-    await catalog.load()
-  } catch (e) {
-    console.warn('Failed to load the game catalogue:', e)
-  }
+  await catalog.load() // never rejects; failures are shown by the variant picker
 })
 
 onUnmounted(() => {

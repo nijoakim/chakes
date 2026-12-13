@@ -1,4 +1,5 @@
 import pytest
+from pydantic import ValidationError
 
 from chakes.engine.engine import Player
 from chakes.backend.messages import GameStateMessage
@@ -14,7 +15,7 @@ def test_neutral_winner_serializes_as_draw():
 
 
 def test_unknown_game_type_raises():
-    with pytest.raises(Exception):
+    with pytest.raises(ValidationError, match="game_type"):
         ActiveGame(GameDef(game_type="not-a-real-game"))
 
 
