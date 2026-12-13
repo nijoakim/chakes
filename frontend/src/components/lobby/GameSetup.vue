@@ -12,6 +12,7 @@ import BoardGrid from '@/components/board/BoardGrid.vue'
 import BoardSquare from '@/components/board/BoardSquare.vue'
 import PieceSprite from '@/components/chakes/PieceSprite.vue'
 import PieceMoveDiagram from './PieceMoveDiagram.vue'
+import CooldownDials from './cooldown/CooldownDials.vue'
 
 const props = defineProps<{ initialSettings?: GameSettings }>()
 
@@ -32,6 +33,10 @@ const upsideDown = ref(props.initialSettings?.upsideDown ?? false)
 const currentPieceDefs = ref<PieceDef[]>([])
 const initialBoard = ref<InitialBoardResponse | null>(null)
 
+// --- Cooldowns ------------------------------------------------------------
+// A base cooldown plus a per-piece offset in seconds. The offsets are what's
+// stored, so changing the base keeps them and shifts every effective cooldown.
+
 const initialAbsolute = props.initialSettings?.cooldowns ?? {}
 const initialValues = Object.values(initialAbsolute)
 const globalCooldown = ref(
@@ -50,19 +55,15 @@ function clampCooldown(v: number): number {
 }
 
 function concreteCooldown(name: string): number {
-  return Math.max(0, globalCooldown.value + (cooldownOffsets.value[name] ?? 0))
+  return clampCooldown(globalCooldown.value + (cooldownOffsets.value[name] ?? 0))
 }
 
-function setPieceCooldown(name: string, concrete: number) {
-  cooldownOffsets.value[name] = concrete - globalCooldown.value
+function setOffset(name: string, offset: number) {
+  cooldownOffsets.value[name] = offset
 }
 
-function onCooldownInput(name: string, event: Event) {
-  const input = event.target as HTMLInputElement
-  const parsed = input.value.trim() === '' ? NaN : Number(input.value)
-  if (Number.isFinite(parsed)) setPieceCooldown(name, clampCooldown(parsed))
-  // Always show the value actually in effect (reverts empty / invalid input).
-  input.value = String(concreteCooldown(name))
+function setBase(value: number) {
+  globalCooldown.value = clampCooldown(value)
 }
 
 function isOverride(name: string): boolean {
@@ -71,11 +72,6 @@ function isOverride(name: string): boolean {
 
 function resetPiece(name: string) {
   cooldownOffsets.value[name] = 0
-}
-
-function formatOffset(name: string): string {
-  const d = concreteCooldown(name) - globalCooldown.value
-  return d > 0 ? `+${d}` : `−${-d}`
 }
 
 let fetchSeq = 0
@@ -91,10 +87,6 @@ watch([selectedGameType, upsideDown], async ([gameType, flipped]) => {
   initialBoard.value = board
 }, { immediate: true })
 
-function adjustBase(delta: number) {
-  globalCooldown.value = Math.min(MAX_COOLDOWN, Math.max(0, globalCooldown.value + delta))
-}
-
 /** Engine defaults: base = their average, each piece offset to its own default. */
 function resetCooldowns() {
   const defs = currentPieceDefs.value
@@ -107,9 +99,12 @@ function resetCooldowns() {
 
 const cooldownsAreDefault = computed(() => {
   const defs = currentPieceDefs.value
-  return defs.every((p) => concreteCooldown(p.name) === p.default_cooldown)
-    && Object.values(cooldownOffsets.value).every((o) => o === 0)
+  return defs.every((p) => concreteCooldown(p.name) === p.default_cooldown && !isOverride(p.name))
 })
+
+const concreteCooldowns = computed(() =>
+  Object.fromEntries(currentPieceDefs.value.map((p) => [p.name, concreteCooldown(p.name)]))
+)
 
 const overrideCount = computed(() => currentPieceDefs.value.filter((p) => isOverride(p.name)).length)
 
@@ -266,125 +261,22 @@ const summary = computed(() => {
           >
             {{ optionDescriptions.cooldown }}
           </p>
-          <div class="base-row">
-            <div class="cooldown-all">
-              <button
-                class="step-btn"
-                aria-label="Decrease base cooldown"
-                :disabled="globalCooldown <= 0"
-                @click="adjustBase(-1)"
-              >
-                −
-              </button>
-              <span class="cooldown-value">Base cooldown: <strong>{{ globalCooldown }}s</strong></span>
-              <button
-                class="step-btn"
-                aria-label="Increase base cooldown"
-                :disabled="globalCooldown >= MAX_COOLDOWN"
-                @click="adjustBase(1)"
-              >
-                +
-              </button>
-            </div>
-            <p class="hint">
-              Pieces follow the base unless you set their own value below.
-            </p>
-          </div>
-          <table class="cooldown-table">
-            <thead>
-              <tr>
-                <th scope="col">
-                  Piece <span class="th-hint">· select to see moves</span>
-                </th>
-                <th scope="col">
-                  Cooldown
-                </th>
-                <th scope="col">
-                  <span class="visually-hidden">Override</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr
-                v-for="p in currentPieceDefs"
-                :key="p.name"
-                :class="{ override: isOverride(p.name), selected: guidePiece === p.name }"
-              >
-                <td>
-                  <button
-                    class="piece-btn"
-                    :aria-pressed="guidePiece === p.name"
-                    :title="`Show how the ${p.name} moves`"
-                    @click="showGuide(p.name)"
-                  >
-                    <span
-                      class="piece-preview-pair"
-                      aria-hidden="true"
-                    >
-                      <BoardSquare
-                        class="piece-preview"
-                        light
-                      >
-                        <PieceSprite
-                          :name="p.name"
-                          color="white"
-                        />
-                      </BoardSquare>
-                      <BoardSquare
-                        class="piece-preview"
-                        :light="false"
-                      >
-                        <PieceSprite
-                          :name="p.name"
-                          color="black"
-                        />
-                      </BoardSquare>
-                    </span>
-                    <span class="piece-name">{{ p.name }}</span>
-                    <span
-                      v-if="isFairy(p.name)"
-                      class="fairy-tag"
-                    >fairy</span>
-                  </button>
-                </td>
-                <td>
-                  <span class="cooldown-input">
-                    <input
-                      type="number"
-                      min="0"
-                      :max="MAX_COOLDOWN"
-                      step="1"
-                      inputmode="numeric"
-                      :aria-label="`${p.name} cooldown in seconds`"
-                      :value="concreteCooldown(p.name)"
-                      @change="onCooldownInput(p.name, $event)"
-                    >
-                    <span aria-hidden="true">s</span>
-                  </span>
-                </td>
-                <td class="override-cell">
-                  <template v-if="isOverride(p.name)">
-                    <span
-                      class="offset-badge"
-                      :title="`${formatOffset(p.name)}s compared to the base cooldown`"
-                    >{{ formatOffset(p.name) }}</span>
-                    <button
-                      class="icon-btn"
-                      :aria-label="`Reset ${p.name} to the base cooldown`"
-                      :title="`Reset ${p.name} to the base cooldown`"
-                      @click="resetPiece(p.name)"
-                    >
-                      ↺
-                    </button>
-                  </template>
-                  <span
-                    v-else
-                    class="base-tag"
-                  >base</span>
-                </td>
-              </tr>
-            </tbody>
-          </table>
+          <p class="hint">
+            Set the base, then nudge individual pieces up or down from it. Tap a piece to see how it moves.
+          </p>
+          <CooldownDials
+            :pieces="currentPieceDefs"
+            :values="concreteCooldowns"
+            :offsets="cooldownOffsets"
+            :base="globalCooldown"
+            :max="MAX_COOLDOWN"
+            :selected="guidePiece"
+            :is-fairy="isFairy"
+            @set-offset="setOffset"
+            @set-base="setBase"
+            @reset="resetPiece"
+            @select="showGuide"
+          />
         </section>
       </div>
 
@@ -543,21 +435,9 @@ const summary = computed(() => {
 .hint {
   color: var(--text);
 }
-.base-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 12px;
-}
-.base-row .hint {
-  flex: 1 1 14em;
-}
 .notes {
   border-top: 1px solid var(--border);
   padding-top: 8px;
-}
-.cooldown-table tr.selected td:first-child {
-  box-shadow: inset 3px 0 0 var(--accent);
 }
 
 /* Variant pills */
@@ -619,145 +499,6 @@ const summary = computed(() => {
   font-size: 13px;
   padding: 4px 10px;
 }
-.cooldown-all {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 4px;
-  padding: 4px;
-  font-size: 14px;
-  border: 1px solid var(--border);
-  border-radius: calc(var(--radius) + 4px);
-  background: var(--code-bg);
-}
-.cooldown-value {
-  min-width: 9.5em;
-  text-align: center;
-  color: var(--text);
-}
-.cooldown-value strong {
-  color: var(--text-h);
-  font-variant-numeric: tabular-nums;
-}
-.step-btn {
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  font-size: 18px;
-  line-height: 1;
-}
-.cooldown-table {
-  border-collapse: collapse;
-  font-size: 14px;
-  width: 100%;
-}
-.cooldown-table th {
-  font-size: 12px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-  color: var(--text);
-  text-align: left;
-}
-.th-hint {
-  text-transform: none;
-  letter-spacing: 0;
-  font-weight: 400;
-}
-.cooldown-table th,
-.cooldown-table td {
-  padding: 2px 6px;
-  border-bottom: 1px solid var(--border);
-}
-.cooldown-table td {
-  color: var(--text-h);
-}
-.cooldown-table tr.selected td {
-  background: var(--accent-bg);
-}
-.piece-btn {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 1px 4px;
-  border: none;
-  background: transparent;
-  font-weight: 500;
-  text-align: left;
-}
-.piece-btn:hover {
-  background: transparent;
-}
-.piece-btn[aria-pressed='true'] {
-  color: var(--accent);
-  font-weight: 600;
-}
-.piece-preview-pair {
-  display: flex;
-  gap: 2px;
-  align-items: center;
-}
-.piece-preview {
-  --sq: 24px;
-  border-radius: 2px;
-}
-.fairy-tag,
-.base-tag,
-.offset-badge {
-  font-size: 11px;
-  line-height: 1.5;
-  padding: 0 6px;
-  border-radius: 999px;
-  white-space: nowrap;
-}
-.fairy-tag {
-  border: 1px solid var(--accent-border);
-  color: var(--accent);
-  font-weight: 600;
-}
-.base-tag {
-  color: var(--text);
-  opacity: 0.7;
-}
-.cooldown-input {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--text);
-}
-.cooldown-table input[type=number] {
-  width: 60px;
-  padding: 2px 8px;
-  line-height: 1.3;
-  font-size: 14px;
-  font-variant-numeric: tabular-nums;
-}
-tr.override input[type=number] {
-  border-color: var(--accent);
-  background: var(--accent-bg);
-  font-weight: 700;
-}
-.override-cell {
-  white-space: nowrap;
-  width: 74px;
-  text-align: right;
-}
-.offset-badge {
-  background: var(--accent);
-  color: var(--accent-fg);
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-}
-.icon-btn {
-  margin-left: 4px;
-  width: 26px;
-  height: 26px;
-  padding: 0;
-  font-size: 15px;
-  line-height: 1;
-}
-
 /* Preview */
 .board-preview {
   align-self: center;
@@ -802,14 +543,6 @@ tr.override input[type=number] {
   font-size: 17px;
   flex: none;
 }
-.visually-hidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
-}
 
 /* Single column on narrow screens: variant, board, guide, then cooldowns. */
 @media (max-width: 860px) {
@@ -835,9 +568,6 @@ tr.override input[type=number] {
   }
   .start-btn {
     padding: 10px 22px;
-  }
-  .th-hint {
-    display: none;
   }
 }
 </style>
