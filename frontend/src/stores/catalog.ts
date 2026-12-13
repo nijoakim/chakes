@@ -2,9 +2,12 @@ import { defineStore } from 'pinia'
 import { ref } from 'vue'
 import { describeError } from '@/services/api'
 import * as catalogApi from '@/services/catalogApi'
+import type { PieceDef } from '@/services/types'
 import type { GameTypeInfo, OptionDescriptions, PieceGuide } from '@/services/catalogTypes'
 
 export const useCatalogStore = defineStore('catalog', () => {
+  /** Orthodox pieces with their default cooldowns (used by the variant editor's palette). */
+  const pieceDefs = ref<PieceDef[]>([])
   const gameTypes = ref<GameTypeInfo[]>([])
   const optionDescriptions = ref<OptionDescriptions>({})
   /** Movement guides per game type, fetched on demand and kept for the session. */
@@ -17,7 +20,7 @@ export const useCatalogStore = defineStore('catalog', () => {
   let inflight: Promise<void> | null = null
 
   /**
-   * Fetch the game types and option descriptions. Never rejects: a failure is
+   * Fetch the game types, option descriptions and orthodox piece definitions. Never rejects: a failure is
    * reported through `error`, and calling load() again retries. Concurrent
    * calls share one request; once loaded it is a no-op.
    */
@@ -28,7 +31,11 @@ export const useCatalogStore = defineStore('catalog', () => {
     error.value = null
     inflight = (async () => {
       try {
-        const types = await catalogApi.getGameTypesInfo()
+        const [types, defs] = await Promise.all([
+          catalogApi.getGameTypesInfo(),
+          catalogApi.getPieceDefs('orthodox'),
+        ])
+        pieceDefs.value = defs
         gameTypes.value = types.game_types
         optionDescriptions.value = types.options ?? {}
         loaded.value = true
@@ -51,5 +58,5 @@ export const useCatalogStore = defineStore('catalog', () => {
     return guide
   }
 
-  return { gameTypes, optionDescriptions, pieceGuides, loaded, loading, error, load, loadPieceGuide }
+  return { pieceDefs, gameTypes, optionDescriptions, pieceGuides, loaded, loading, error, load, loadPieceGuide }
 })

@@ -12,6 +12,8 @@ vi.mock('@/services/catalogApi', async (importOriginal) => {
 const getGameTypesInfo = vi.mocked(catalogApi.getGameTypesInfo)
 const getPieceDefs = vi.mocked(catalogApi.getPieceDefs)
 
+const DEFS = [{ name: 'Queen', default_cooldown: 9 }]
+
 const TYPES = {
   game_types: [{ id: 'orthodox', name: 'Orthodox', description: 'Classic chess' }],
   options: { cooldown: 'Each piece rests after moving.' },
@@ -21,9 +23,10 @@ describe('catalog store', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.resetAllMocks()
+    getPieceDefs.mockResolvedValue(DEFS)
   })
 
-  it('loads game types and option descriptions only (no piece definitions)', async () => {
+  it('loads game types, option descriptions and the orthodox piece definitions', async () => {
     getGameTypesInfo.mockResolvedValue(TYPES)
     const catalog = useCatalogStore()
     const p = catalog.load()
@@ -34,10 +37,12 @@ describe('catalog store', () => {
     expect(catalog.error).toBeNull()
     expect(catalog.gameTypes).toEqual(TYPES.game_types)
     expect(catalog.optionDescriptions).toEqual(TYPES.options)
-    expect(getPieceDefs).not.toHaveBeenCalled()
+    expect(catalog.pieceDefs).toEqual(DEFS)
+    expect(getPieceDefs).toHaveBeenCalledWith('orthodox')
 
     await catalog.load()
     expect(getGameTypesInfo).toHaveBeenCalledTimes(1)
+    expect(getPieceDefs).toHaveBeenCalledTimes(1)
   })
 
   it('shares one request between concurrent loads', async () => {

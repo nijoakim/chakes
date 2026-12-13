@@ -32,7 +32,10 @@ const props = withDefaults(defineProps<{
   busy?: boolean
 }>(), { initialSettings: undefined, busy: false })
 
-const emit = defineEmits<{ (e: 'start', payload: GameSettings): void }>()
+const emit = defineEmits<{
+  (e: 'start', payload: GameSettings): void
+  (e: 'open-editor'): void
+}>()
 
 const catalog = useCatalogStore()
 const { gameTypes, optionDescriptions, error: catalogError } = storeToRefs(catalog)
@@ -166,6 +169,14 @@ const summary = computed(() => {
       </div>
       <button
         type="button"
+        class="editor-btn"
+        title="Design your own board and starting position"
+        @click="emit('open-editor')"
+      >
+        Variant editor
+      </button>
+      <button
+        type="button"
         class="primary start-btn"
         :disabled="!canStart"
         :aria-busy="busy"
@@ -233,6 +244,9 @@ const summary = computed(() => {
 .start-hint {
   font-size: 12px;
   color: var(--text);
+}
+.editor-btn {
+  flex: none;
 }
 .start-btn {
   padding: 10px 32px;
