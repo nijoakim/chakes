@@ -56,8 +56,7 @@ watch([opponentJoined, loaded], ([j, l]) => { joined.value = l ? j : null }, { i
           />
         </span>
         <span class="seat-text">
-          <strong>You</strong>
-          <span class="seat-sub">White &middot; host</span>
+          <strong>You</strong>{{ ' ' }}<span class="seat-sub">White &middot; host</span>
         </span>
       </li>
       <li
@@ -91,13 +90,13 @@ watch([opponentJoined, loaded], ([j, l]) => { joined.value = l ? j : null }, { i
             <template v-if="opponentJoined">Opponent is here</template>
             <template v-else-if="loaded">Waiting for an opponent&hellip;</template>
             <template v-else>Checking who is here&hellip;</template>
-          </strong>
-          <span class="seat-sub">Black</span>
+          </strong>{{ ' ' }}<span class="seat-sub">Black</span>
         </span>
       </li>
       <li
         v-if="spectators > 0"
         class="spectators"
+        role="status"
       >
         {{ spectators }} watching
       </li>

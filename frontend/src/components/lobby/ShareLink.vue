@@ -149,6 +149,10 @@ async function share() {
 .copy.copied {
   color: var(--accent);
 }
+/* The field clips outside outlines; draw the focus ring inside the button. */
+.copy:focus-visible {
+  outline-offset: -3px;
+}
 .share {
   flex: none;
 }

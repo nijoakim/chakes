@@ -170,7 +170,7 @@ const { copied, copy } = useCopyToClipboard()
 <template>
   <div
     class="lobby-view"
-    :class="{ 'in-game': gameId, 'host-setup': hostSetup }"
+    :class="{ 'in-game': gameId }"
   >
     <header class="lobby-bar">
       <div class="room-name">
@@ -183,8 +183,7 @@ const { copied, copy } = useCopyToClipboard()
           &larr;
         </RouterLink>
         <h1 class="lobby-title">
-          <span class="eyebrow">Lobby</span>
-          <span class="lobby-name">{{ name }}</span>
+          <span class="eyebrow">Lobby</span>{{ ' ' }}<span class="lobby-name">{{ name }}</span>
         </h1>
         <!-- The host's setup screen has its own players and invite section. -->
         <button
@@ -579,10 +578,10 @@ const { copied, copy } = useCopyToClipboard()
 @media (min-width: 960px) {
   /* The board stays centred while the page has room for that; on narrower
      screens it moves left rather than shrinking, the side panel keeping its
-     280px. The width budget is the page padding, the panel, two column gaps
-     and a scrollbar. */
+     280px. The width budget is the page padding, the panel, two column gaps,
+     the board's border and a scrollbar. */
   .lobby-view.in-game {
-    --board-avail-w: 100vw - 380px;
+    --board-avail-w: 100vw - 384px;
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto minmax(280px, 1fr);
     grid-template-rows: auto 1fr;
