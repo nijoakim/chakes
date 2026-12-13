@@ -156,8 +156,10 @@ const startStatus = computed<{ text: string; kind: 'busy' | 'blocked' | 'joined'
       <div class="col col-settings">
         <VariantPicker
           v-model:game-type="selectedGameType"
+          v-model:upside-down="upsideDown"
           :game-types="gameTypes"
           :error="catalogError"
+          :upside-down-description="optionDescriptions.upside_down"
           @retry="catalog.load()"
           @open-editor="emit('open-editor')"
         />
@@ -177,12 +179,10 @@ const startStatus = computed<{ text: string; kind: 'busy' | 'blocked' | 'joined'
 
       <div class="col col-board">
         <SetupPreview
-          v-model:upside-down="upsideDown"
           :board="preview.data.value"
           :loading="preview.status.value === 'loading'"
           :error="preview.error.value"
           :selected-piece="guidePiece"
-          :upside-down-description="optionDescriptions.upside_down"
           @select-piece="showGuide"
           @retry="preview.retry()"
         />

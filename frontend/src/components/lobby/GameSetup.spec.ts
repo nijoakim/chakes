@@ -313,12 +313,15 @@ describe('GameSetup', () => {
     expect(w.get('.guide-card .cooldown').text()).toBe('4s cooldown')
   })
 
-  it('starts upside-down when the switch under the board is on', async () => {
+  it('starts upside-down when the toggle in the variant card is pressed', async () => {
     const w = mountSetup()
     await flushPromises()
-    const toggle = w.get('.preview-card input[role="switch"]')
-    await toggle.setValue(true)
+    const toggle = w.get('.variant-card button.flip-btn')
+    expect(toggle.attributes('aria-pressed')).toBe('false')
+    await toggle.trigger('click')
     await flushPromises()
+    expect(toggle.attributes('aria-pressed')).toBe('true')
+    expect(w.get('.variant-card .picker').classes()).toContain('flipped')
     expect(api.getSetupPreview).toHaveBeenLastCalledWith('orthodox', true)
     expect(w.findAll('.summary .chip').map((c) => c.text())).toContain('Upside-down')
     await startButton(w).trigger('click')
