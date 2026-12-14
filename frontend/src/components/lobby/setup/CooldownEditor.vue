@@ -18,10 +18,12 @@
 import { computed, ref, watch } from 'vue'
 import type { PieceDef } from '@/services/types'
 import PieceSprite from '@/components/chakes/PieceSprite.vue'
+import CooldownRegimes from './CooldownRegimes.vue'
+import { cooldownRegimes } from './regimes'
 import { isFairy } from './pieces'
 import {
   MAX_COOLDOWN, adjustBase, concreteCooldown, defaultState, formatOffsetSeconds, isDefaultState, isOverride,
-  parseCooldownInput, parseOffsetInput, withPieceOffset, withPieceReset, type CooldownOffsets, type CooldownState,
+  parseCooldownInput, parseOffsetInput, resolveCooldowns, withPieceOffset, withPieceReset, type CooldownOffsets, type CooldownState,
 } from './cooldowns'
 
 const props = defineProps<{
@@ -141,6 +143,9 @@ function resetAll() {
   offsets.value = next.offsets
 }
 
+/** Named regions of play the cooldowns in effect fall into (pace, king, pieces, pawns). */
+const regimes = computed(() => cooldownRegimes(resolveCooldowns(state.value, props.pieceDefs)))
+
 const isDefault = computed(() => isDefaultState(state.value, props.pieceDefs) && !hasErrors.value)
 
 function selectAll(event: Event) {
@@ -216,188 +221,193 @@ const cols = computed(() => {
     >
       Loading pieces…
     </p>
-    <ul
-      v-else
-      class="dials"
-      :class="{ stale: loading }"
-      :aria-busy="loading"
-      aria-labelledby="setup-cooldown-heading"
-      :style="{ '--cols': cols, '--base-frac': baseFrac }"
-    >
-      <!-- Base cooldown -->
-      <li
-        class="dial base"
-        :class="{ invalid: !!draftError(BASE) }"
+    <template v-else>
+      <ul
+        class="dials"
+        :class="{ stale: loading }"
+        :aria-busy="loading"
+        aria-labelledby="setup-cooldown-heading"
+        :style="{ '--cols': cols, '--base-frac': baseFrac }"
       >
-        <div
-          class="ring"
-          :style="{ '--frac': baseFrac }"
-          aria-hidden="true"
+        <!-- Base cooldown -->
+        <li
+          class="dial base"
+          :class="{ invalid: !!draftError(BASE) }"
         >
-          <span class="face">
-            <svg
-              viewBox="0 0 24 24"
-              class="stopwatch"
+          <div
+            class="ring"
+            :style="{ '--frac': baseFrac }"
+            aria-hidden="true"
+          >
+            <span class="face">
+              <svg
+                viewBox="0 0 24 24"
+                class="stopwatch"
+              >
+                <circle
+                  cx="12"
+                  cy="13.5"
+                  r="7.5"
+                />
+                <path d="M12 13.5V9.5M10 3h4M12 3v3M18.5 6.5l1.3-1.3" />
+              </svg>
+            </span>
+          </div>
+
+          <span
+            class="effective"
+            aria-live="polite"
+          >{{ base }}<span class="unit">s</span><span class="visually-hidden">{{ ' base cooldown' }}</span></span>
+
+          <div
+            class="adjuster"
+            role="group"
+            aria-label="Base cooldown"
+          >
+            <button
+              type="button"
+              class="step"
+              aria-label="Decrease base cooldown"
+              :disabled="base <= 0"
+              @click="stepBase(-1)"
             >
-              <circle
-                cx="12"
-                cy="13.5"
-                r="7.5"
+              −
+            </button>
+            <input
+              type="text"
+              inputmode="numeric"
+              autocomplete="off"
+              spellcheck="false"
+              aria-label="Base cooldown in seconds"
+              :aria-invalid="!!draftError(BASE)"
+              :aria-describedby="draftError(BASE) ? errorId(BASE) : undefined"
+              :value="baseText()"
+              @focus="selectAll"
+              @input="onBaseInput"
+              @change="onCommit(BASE, $event)"
+              @keydown.enter="blurOnEnter"
+            >
+            <button
+              type="button"
+              class="step"
+              aria-label="Increase base cooldown"
+              :disabled="base >= MAX_COOLDOWN"
+              @click="stepBase(1)"
+            >
+              +
+            </button>
+          </div>
+          <span
+            v-if="draftError(BASE)"
+            :id="errorId(BASE)"
+            class="field-error"
+            role="alert"
+          >{{ draftError(BASE) }}</span>
+
+          <div class="label">
+            <span class="name">Base</span>
+          </div>
+        </li>
+
+        <!-- Pieces: offset from the base -->
+        <li
+          v-for="(p, i) in pieceDefs"
+          :key="p.name"
+          class="dial"
+          :class="{ custom: isOverride(offsets, p.name), selected: selectedPiece === p.name, invalid: !!draftError(p.name) }"
+        >
+          <button
+            type="button"
+            class="ring piece-btn"
+            :style="{ '--frac': frac(p.name) }"
+            :aria-pressed="selectedPiece === p.name"
+            :title="`Show how the ${p.name} moves`"
+            :aria-label="`${p.name}: show how it moves`"
+            @click="emit('select-piece', p.name)"
+          >
+            <span
+              class="face"
+              :class="i % 2 === 0 ? 'light' : 'dark'"
+            >
+              <PieceSprite
+                :name="p.name"
+                color="white"
               />
-              <path d="M12 13.5V9.5M10 3h4M12 3v3M18.5 6.5l1.3-1.3" />
-            </svg>
-          </span>
-        </div>
-
-        <span
-          class="effective"
-          aria-live="polite"
-        >{{ base }}<span class="unit">s</span><span class="visually-hidden">{{ ' base cooldown' }}</span></span>
-
-        <div
-          class="adjuster"
-          role="group"
-          aria-label="Base cooldown"
-        >
-          <button
-            type="button"
-            class="step"
-            aria-label="Decrease base cooldown"
-            :disabled="base <= 0"
-            @click="stepBase(-1)"
-          >
-            −
+            </span>
           </button>
-          <input
-            type="text"
-            inputmode="numeric"
-            autocomplete="off"
-            spellcheck="false"
-            aria-label="Base cooldown in seconds"
-            :aria-invalid="!!draftError(BASE)"
-            :aria-describedby="draftError(BASE) ? errorId(BASE) : undefined"
-            :value="baseText()"
-            @focus="selectAll"
-            @input="onBaseInput"
-            @change="onCommit(BASE, $event)"
-            @keydown.enter="blurOnEnter"
-          >
-          <button
-            type="button"
-            class="step"
-            aria-label="Increase base cooldown"
-            :disabled="base >= MAX_COOLDOWN"
-            @click="stepBase(1)"
-          >
-            +
-          </button>
-        </div>
-        <span
-          v-if="draftError(BASE)"
-          :id="errorId(BASE)"
-          class="field-error"
-          role="alert"
-        >{{ draftError(BASE) }}</span>
 
-        <div class="label">
-          <span class="name">Base</span>
-        </div>
-      </li>
+          <span class="effective">{{ concrete(p.name) }}<span class="unit">s</span><span class="visually-hidden">{{ ` ${p.name} cooldown` }}</span></span>
 
-      <!-- Pieces: offset from the base -->
-      <li
-        v-for="(p, i) in pieceDefs"
-        :key="p.name"
-        class="dial"
-        :class="{ custom: isOverride(offsets, p.name), selected: selectedPiece === p.name, invalid: !!draftError(p.name) }"
-      >
-        <button
-          type="button"
-          class="ring piece-btn"
-          :style="{ '--frac': frac(p.name) }"
-          :aria-pressed="selectedPiece === p.name"
-          :title="`Show how the ${p.name} moves`"
-          :aria-label="`${p.name}: show how it moves`"
-          @click="emit('select-piece', p.name)"
-        >
+          <div
+            class="adjuster"
+            role="group"
+            :aria-label="`${p.name} offset from the base cooldown`"
+          >
+            <button
+              type="button"
+              class="step"
+              :aria-label="`Decrease ${p.name} offset`"
+              :disabled="concrete(p.name) <= 0"
+              @click="stepOffset(p.name, -1)"
+            >
+              −
+            </button>
+            <input
+              type="text"
+              inputmode="numeric"
+              autocomplete="off"
+              spellcheck="false"
+              :aria-label="`${p.name} offset from the base cooldown, in seconds`"
+              :aria-invalid="!!draftError(p.name)"
+              :aria-describedby="draftError(p.name) ? errorId(p.name) : undefined"
+              :value="offsetText(p.name)"
+              @focus="selectAll"
+              @input="onOffsetInput(p.name, $event)"
+              @change="onCommit(p.name, $event)"
+              @keydown.enter="blurOnEnter"
+            >
+            <button
+              type="button"
+              class="step"
+              :aria-label="`Increase ${p.name} offset`"
+              :disabled="concrete(p.name) >= MAX_COOLDOWN"
+              @click="stepOffset(p.name, 1)"
+            >
+              +
+            </button>
+          </div>
           <span
-            class="face"
-            :class="i % 2 === 0 ? 'light' : 'dark'"
-          >
-            <PieceSprite
-              :name="p.name"
-              color="white"
-            />
-          </span>
-        </button>
+            v-if="draftError(p.name)"
+            :id="errorId(p.name)"
+            class="field-error"
+            role="alert"
+          >{{ draftError(p.name) }}</span>
 
-        <span class="effective">{{ concrete(p.name) }}<span class="unit">s</span><span class="visually-hidden">{{ ` ${p.name} cooldown` }}</span></span>
-
-        <div
-          class="adjuster"
-          role="group"
-          :aria-label="`${p.name} offset from the base cooldown`"
-        >
-          <button
-            type="button"
-            class="step"
-            :aria-label="`Decrease ${p.name} offset`"
-            :disabled="concrete(p.name) <= 0"
-            @click="stepOffset(p.name, -1)"
-          >
-            −
-          </button>
-          <input
-            type="text"
-            inputmode="numeric"
-            autocomplete="off"
-            spellcheck="false"
-            :aria-label="`${p.name} offset from the base cooldown, in seconds`"
-            :aria-invalid="!!draftError(p.name)"
-            :aria-describedby="draftError(p.name) ? errorId(p.name) : undefined"
-            :value="offsetText(p.name)"
-            @focus="selectAll"
-            @input="onOffsetInput(p.name, $event)"
-            @change="onCommit(p.name, $event)"
-            @keydown.enter="blurOnEnter"
-          >
-          <button
-            type="button"
-            class="step"
-            :aria-label="`Increase ${p.name} offset`"
-            :disabled="concrete(p.name) >= MAX_COOLDOWN"
-            @click="stepOffset(p.name, 1)"
-          >
-            +
-          </button>
-        </div>
-        <span
-          v-if="draftError(p.name)"
-          :id="errorId(p.name)"
-          class="field-error"
-          role="alert"
-        >{{ draftError(p.name) }}</span>
-
-        <div class="label">
-          <span class="piece-name">{{ p.name }}</span>
-          <span
-            v-if="isFairy(p.name)"
-            class="fairy"
-            title="Fairy piece"
-          >✦</span>
-          <button
-            v-if="isOverride(offsets, p.name)"
-            type="button"
-            class="reset"
-            :aria-label="`Reset ${p.name} to the base cooldown`"
-            :title="`Reset ${p.name} to the base cooldown`"
-            @click="resetPiece(p.name)"
-          >
-            ↺
-          </button>
-        </div>
-      </li>
-    </ul>
+          <div class="label">
+            <span class="piece-name">{{ p.name }}</span>
+            <span
+              v-if="isFairy(p.name)"
+              class="fairy"
+              title="Fairy piece"
+            >✦</span>
+            <button
+              v-if="isOverride(offsets, p.name)"
+              type="button"
+              class="reset"
+              :aria-label="`Reset ${p.name} to the base cooldown`"
+              :title="`Reset ${p.name} to the base cooldown`"
+              @click="resetPiece(p.name)"
+            >
+              ↺
+            </button>
+          </div>
+        </li>
+      </ul>
+      <CooldownRegimes
+        :regimes="regimes"
+        :class="{ stale: loading }"
+      />
+    </template>
   </section>
 </template>
 
@@ -413,7 +423,8 @@ const cols = computed(() => {
   gap: 18px 4px;
   transition: opacity 0.12s;
 }
-.dials.stale {
+.dials.stale,
+.stale {
   opacity: 0.55;
 }
 .dial {
